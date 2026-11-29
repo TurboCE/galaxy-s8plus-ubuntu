@@ -1,0 +1,13 @@
+[Unit]
+Description=SM-G955N front camera capture
+ConditionPathExists=/proc/device-tree/soc@0/csis@12cb0000/port/endpoint
+After=systemd-modules-load.service systemd-udev-trigger.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/modprobe g955n-s5k3h1-readback
+ExecStart=/usr/sbin/modprobe g955n-csis1-link-test video=1
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

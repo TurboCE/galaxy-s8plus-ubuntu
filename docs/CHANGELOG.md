@@ -3190,3 +3190,11 @@ repeated MMIO conflict in the recovery boot log. The build is opt-in via
 
 - Restored the full USB role-link BOOT through TWRP and rechecked
   Ubuntu, USB serial, Wi-Fi and the native front-camera DMA baseline.
+
+
+## 2026-11-29 — Enable SM-G955N V4L2 front-camera reads at boot
+
+- Verified the single-CAM0-owner BOOT and installed a
+  device-tree-scoped unit for the front sensor and CSIS1 modules.
+- Read real BG10 frames from the video node on the initial boot,
+  after an ordinary reboot and after RTC-woken s2idle.

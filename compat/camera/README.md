@@ -178,6 +178,13 @@ disables the old buffer-only CAM0 consumer. Build both drivers with
 the media-enabled kernel. After loading the matching S5K3H1 module,
 load `g955n-csis1-link-test` with `video=1`.
 
+Install the matching `mc`, `videodev`, `v4l2-async` and `v4l2-fwnode`
+modules alongside the camera modules and run `depmod`. Keep the
+media-enabled S5K3H1 module as the sole installed copy of that module.
+Install and enable `g955n-csis1-video.service` to load the sensor and
+receiver on boots with the CSIS1 endpoint. The native readback module
+can be restored from its backup when rolling back the camera trial.
+
 The video device advertises blocking V4L2 `read()` for one native
 little-endian BG10 frame per request at 1632×922. It reuses the tested
 DMA sequence and starts and stops the sensor through its V4L2 subdevice.

@@ -8284,3 +8284,34 @@ bytes per row, with the buffer tail intact. The receiver, DMA common
 state and clock were restored and the sensor rails returned to idle.
 The V4L2 node was absent by design on the restored BOOT. The revised
 single-consumer V4L2 candidate has yet to be validated on the handset.
+
+
+## 2026-11-29 — Live V4L2 front-camera reads and automatic loading
+
+The corrected BOOT enables only the CSIS1 video device as a CAM0
+consumer. A trial-specific module blacklist kept the native sensor
+from binding first on a kernel without module unloading. The
+reviewed media kernel and paired board tree passed BOOT preflight.
+TWRP ran automatically. Verified fresh partition backups and
+readback before starting Ubuntu.
+
+Loaded the matching media modules, sensor and CSIS1 receiver.
+V4L2 QUERYCAP and G_FMT identified the front camera on video0 and
+reported BG10 at 1632 by 922 with a 3264-byte stride. Each of two
+blocking reads returned 3,009,408 bytes with varying 10-bit
+samples. The test did not save raw pixels.
+
+Installed the paired modules for the running kernel and preserved
+the previous native sensor module. The board-scoped systemd unit
+explicitly loads the media sensor and receiver. After a normal
+reboot, two reads worked from the Ubuntu account. Two more worked
+after an RTC-woken s2idle cycle on the same boot. CAM0 returned to
+runtime suspended after capture. USB serial, USB Ethernet, Wi-Fi,
+GDM, Bluetooth and the front camera unit were available. PipeWire
+retained the bottom speaker as default. The checked kernel log
+showed no CAM0 fault or Oops. Removed the recovery timer and left
+the tested BOOT installed.
+
+V4L2 exposes blocking single-frame reads. Video queue streaming,
+desktop preview, the four extra rows and the rear camera remain
+open.
