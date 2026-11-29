@@ -606,6 +606,29 @@ case " $("$BB" cat /proc/cmdline) " in
 esac
 
 case " $("$BB" cat /proc/cmdline) " in
+    *" g955n.rear_camera_id=1 "*)
+        # This probe only runs before a read-only trial returns to recovery.
+        case " $("$BB" cat /proc/cmdline) " in
+            *" g955n.ufs_boot=1 "*) stop 'Rear camera ID requires read-only trial' ;;
+        esac
+        [ -n "$diag_pid" ] || stop 'Rear camera ID requires USB diagnostics'
+        [ "$("$BB" tr -d '\000' </proc/device-tree/soc@0/decon-handoff@12860000/status)" = disabled ] ||
+            stop 'Rear camera ID requires DECON handoff disabled'
+        log 'Starting rear camera sensor identification'
+        for module in regmap-i2c g955n-s2mpb02-torch g955n-s5k2l2-readback; do
+            if ! "$BB" insmod "/bin/$module.ko" >/run/g955n-rear-insmod.log 2>&1; then
+                log "$("$BB" cat /run/g955n-rear-insmod.log)"
+                stop "Rear camera module load failed: $module"
+            fi
+        done
+        if [ -f /bin/g955n-rear-camera-state.ko ]; then
+            # The read-only snapshot exits with ECANCELED after logging.
+            "$BB" insmod /bin/g955n-rear-camera-state.ko 2>/dev/null || true
+        fi
+        ;;
+esac
+
+case " $("$BB" cat /proc/cmdline) " in
     *" g955n.panfrost_diag=1 "*) probe_panfrost_render || true ;;
 esac
 

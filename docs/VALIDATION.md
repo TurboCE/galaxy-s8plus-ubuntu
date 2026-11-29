@@ -8484,3 +8484,44 @@ page-table base and software L1 descriptor for a DPU1 fault.
 It was not installed and does not claim a fix for the display
 panic. The verified desktop BOOT retains the current translated
 DECON/Panfrost path.
+
+
+## 2026-11-30 — Cold S5K2L2 sensor identification
+
+Compared the Korean board's cold 2L2/C3 sequence and S2MPB02
+controls with the live idle register values. Added opt-in rear
+supplies, active-low resets and 26 MHz sensor and companion
+clocks. The trial uses the stock C3 default core voltage of
+0.8 V. It reads three bytes starting at sensor register 0x0000
+and follows the stock rail shutdown order without loading a
+mode or enabling a stream. Both camera modules built with W=1.
+
+The first read-only BOOT lacked the regmap-I2C module and
+packaged the camera modules under an absent initramfs directory.
+Moved them to the existing /bin directory and included the
+matching regmap-I2C dependency. The second trial read model
+0x20c2 and revision 0xa3. It reported power-off complete, then
+faulted in devm clock-array release. The I2C probe had passed a
+stack array to devm_clk_bulk_get. Automatic recovery began and
+did not finish after the Oops. The owner entered TWRP, where
+the preceding full desktop BOOT was restored and verified before
+trying the driver again.
+
+Allocated the retained clock array with device-managed memory
+and kept the inactive diagnostic binding after a successful ID.
+The follow-up also logs a read-only S2MPB02 supply snapshot
+after the identification.
+
+With the fix, USB serial again reported S5K2L2 model 0x20c2,
+revision 0xa3 and successful power-off. The following register
+snapshot showed BUCK2 and all twelve LDO enable bits clear.
+The retention selector moved to 1.05 V and sensor analog to
+2.95 V, as requested by the stock cold sequence. The USB record
+contained no Oops, abort or rear-camera probe errors. Read-only
+UFS verification completed.
+
+The handset then returned to TWRP without intervention. The
+entire preceding desktop BOOT was restored and matched its
+recorded hash. No camera CSI receiver or IOMMU owner was added
+by the trial. Rear capture, autofocus and the simultaneous
+desktop and rear-camera boot remain open.

@@ -1,0 +1,131 @@
+// SPDX-License-Identifier: GPL-2.0-only
+
+#include <dt-bindings/clock/samsung,exynos8895.h>
+#include <dt-bindings/gpio/gpio.h>
+
+/* Opt-in cold identification. Use only in the read-only, DECON-disabled trial. */
+
+&{/soc@0/usi@10900000/i2c@0/torch@59/regulators} {
+	rear_comp_noret: ldo1 {
+		regulator-name = "camera-rear-comp-noret";
+		regulator-min-microvolt = <950000>;
+		regulator-max-microvolt = <950000>;
+	};
+
+	rear_comp_core: ldo2 {
+		regulator-name = "camera-rear-comp-core-1v0";
+		regulator-min-microvolt = <1000000>;
+		regulator-max-microvolt = <1000000>;
+	};
+
+	rear_dvdd: ldo3 {
+		regulator-name = "camera-rear-dvdd-1v05";
+		regulator-min-microvolt = <1050000>;
+		regulator-max-microvolt = <1050000>;
+	};
+
+	rear_comp_ret: ldo4 {
+		regulator-name = "camera-rear-comp-ret";
+		regulator-min-microvolt = <1050000>;
+		regulator-max-microvolt = <1050000>;
+	};
+
+	rear_iovdd: ldo7 {
+		regulator-name = "camera-rear-iovdd-1v8";
+		regulator-min-microvolt = <1800000>;
+		regulator-max-microvolt = <1800000>;
+	};
+
+	rear_comp_iovdd: ldo8 {
+		regulator-name = "camera-rear-comp-iovdd-1v8";
+		regulator-min-microvolt = <1800000>;
+		regulator-max-microvolt = <1800000>;
+	};
+
+	rear_comp_avdd: ldo9 {
+		regulator-name = "camera-rear-comp-avdd-1v8";
+		regulator-min-microvolt = <1800000>;
+		regulator-max-microvolt = <1800000>;
+	};
+
+	rear_avdd: ldo11 {
+		regulator-name = "camera-rear-avdd-2v95";
+		regulator-min-microvolt = <2950000>;
+		regulator-max-microvolt = <2950000>;
+	};
+
+	rear_afvdd: ldo12 {
+		regulator-name = "camera-rear-af-2v8";
+		regulator-min-microvolt = <2800000>;
+		regulator-max-microvolt = <2800000>;
+	};
+
+	rear_ois_vm: ldo14 {
+		regulator-name = "camera-rear-ois-vm-2v8";
+		regulator-min-microvolt = <2800000>;
+		regulator-max-microvolt = <2800000>;
+	};
+
+	rear_ois_vdd: ldo15 {
+		regulator-name = "camera-rear-ois-vdd-2v8";
+		regulator-min-microvolt = <2800000>;
+		regulator-max-microvolt = <2800000>;
+	};
+
+	rear_comp_buck: buck2 {
+		regulator-name = "camera-rear-comp-core-0v8";
+		regulator-min-microvolt = <800000>;
+		regulator-max-microvolt = <800000>;
+	};
+};
+
+&{/soc@0/pinctrl@10980000} {
+	rear_cis_idle: rear-cis-idle-pins {
+		samsung,pins = "gpk0-0", "gpk0-2";
+		samsung,pin-function = <0>;
+		samsung,pin-pud = <0>;
+		samsung,pin-drv = <1>;
+	};
+
+	rear_cis_mclk: rear-cis-mclk-pins {
+		samsung,pins = "gpk0-0", "gpk0-2";
+		samsung,pin-function = <2>;
+		samsung,pin-pud = <0>;
+		samsung,pin-drv = <1>;
+	};
+};
+
+&{/soc@0/i2c@10990000} {
+	camera@2d {
+		compatible = "samsung,sm-g955n-s5k2l2-readback";
+		reg = <0x2d>;
+		clocks = <&{/soc@0/clock-controller@15a80000} CLK_DOUT_CMU_CIS_CLK0>,
+			 <&{/soc@0/clock-controller@15a80000} CLK_DOUT_CMU_CIS_CLK2>;
+		clock-names = "xclk", "comp-xclk";
+		assigned-clocks = <&{/soc@0/clock-controller@15a80000} CLK_MOUT_CMU_CIS_CLK0>,
+				  <&{/soc@0/clock-controller@15a80000} CLK_MOUT_CMU_CIS_CLK2>,
+				  <&{/soc@0/clock-controller@15a80000} CLK_DOUT_CMU_CIS_CLK0>,
+				  <&{/soc@0/clock-controller@15a80000} CLK_DOUT_CMU_CIS_CLK2>;
+		assigned-clock-parents = <&{/osc-clock}>, <&{/osc-clock}>;
+		assigned-clock-rates = <0 0 26000000 26000000>;
+		pinctrl-names = "default", "mclk";
+		pinctrl-0 = <&rear_cis_idle>;
+		pinctrl-1 = <&rear_cis_mclk>;
+		reset-gpios = <&{/soc@0/pinctrl@10980000/gpc0-gpio-bank} 4 GPIO_ACTIVE_LOW>;
+		comp-reset-gpios = <&{/soc@0/pinctrl@10980000/gpc1-gpio-bank} 1 GPIO_ACTIVE_LOW>;
+		ois-reset-gpios = <&{/soc@0/pinctrl@10980000/gpe6-gpio-bank} 0 GPIO_ACTIVE_LOW>;
+		comp-avdd-supply = <&rear_comp_avdd>;
+		comp-iovdd-supply = <&rear_comp_iovdd>;
+		comp-core-supply = <&rear_comp_core>;
+		comp-buck-supply = <&rear_comp_buck>;
+		comp-ret-supply = <&rear_comp_ret>;
+		avdd-supply = <&rear_avdd>;
+		ois-iovdd-supply = <&{/soc@0/usi@10900000/i2c@0/torch@59/regulators/ldo17}>;
+		ois-vm-supply = <&rear_ois_vm>;
+		ois-vdd-supply = <&rear_ois_vdd>;
+		afvdd-supply = <&rear_afvdd>;
+		iovdd-supply = <&rear_iovdd>;
+		dvdd-supply = <&rear_dvdd>;
+		comp-noret-supply = <&rear_comp_noret>;
+	};
+};

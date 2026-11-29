@@ -3235,3 +3235,13 @@ repeated MMIO conflict in the recovery boot log. The build is opt-in via
   and the previous Ubuntu desktop BOOT was restored.
 - Added the rear-camera clock and S2MPB02 read-only snapshot and
   a scoped DPU1 page-table fault logging proposal.
+
+
+## 2026-11-30 — Identify the rear S5K2L2 imaging sensor
+
+- Added an opt-in cold power probe for the rear sensor with
+  Samsung's regulator order, GPIO resets and clock settings.
+- Fixed lifetime of the device-managed clock array after a
+  successful register read initially faulted during cleanup.
+- Verified model and revision, the inactive power rails after
+  the test and automatic TWRP return.

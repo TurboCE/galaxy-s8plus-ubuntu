@@ -245,6 +245,17 @@ adapter through the `rear-i2c` USB diagnostic command. Include
 For this trial enable USB diagnostics and recovery return, keep
 the root read-only, and disable DECON handoff.
 
+The opt-in `g955n-s5k2l2-readback.dtsi` adds the cold-probe
+regulators, reset GPIOs and two 26 MHz clocks to that trial.
+Include `regmap-i2c`, `g955n-s2mpb02-torch` and
+`g955n-s5k2l2-readback` in the initramfs and enable
+`g955n.rear_camera_id=1` in the read-only trial. The optional
+`g955n-rear-camera-state` module records the supply controls
+after the probe. The driver reads model and revision registers
+without installing a mode or starting any stream. It uses the
+stock 0.8 V C3 companion default and the stock cold-start
+sequence. Companion voltage binning is outside this ID test.
+
 Cross-check those board assignments against the Samsung
 `exynos8895-dream2lte_common.dtsi` and
 `fimc-is-device-module-2l2.c` before enabling sensor power.

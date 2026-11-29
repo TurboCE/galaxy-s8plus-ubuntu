@@ -14,11 +14,26 @@
 #define S2MPB02_FLED_CTRL1	0x12
 #define S2MPB02_FLED_CUR1	0x14
 #define S2MPB02_BST_CTRL2	0x1d
+#define S2MPB02_BUCK2_CTRL1	0x0d
+#define S2MPB02_BUCK2_CTRL2	0x0e
+#define S2MPB02_LDO1_CTRL	0x1e
+#define S2MPB02_LDO2_CTRL	0x1f
+#define S2MPB02_LDO3_CTRL	0x20
+#define S2MPB02_LDO4_CTRL	0x21
 #define S2MPB02_LDO5_CTRL	0x22
 #define S2MPB02_LDO6_CTRL	0x23
+#define S2MPB02_LDO7_CTRL	0x24
+#define S2MPB02_LDO8_CTRL	0x25
+#define S2MPB02_LDO9_CTRL	0x26
+#define S2MPB02_LDO11_CTRL	0x28
+#define S2MPB02_LDO12_CTRL	0x29
 #define S2MPB02_LDO13_CTRL	0x2a
+#define S2MPB02_LDO14_CTRL	0x2b
+#define S2MPB02_LDO15_CTRL	0x2c
 #define S2MPB02_LDO16_CTRL	0x2d
 #define S2MPB02_LDO17_CTRL	0x2e
+#define S2MPB02_BUCK_VSEL_MASK	GENMASK(7, 0)
+#define S2MPB02_BUCK_ENABLE	GENMASK(7, 6)
 #define S2MPB02_LDO_VSEL_MASK	GENMASK(6, 0)
 #define S2MPB02_LDO_ENABLE	BIT(7)
 #define S2MPB02_REV1_BOOST	0x90
@@ -44,35 +59,45 @@ static const struct regmap_config s2mpb02_torch_regmap = {
 struct s2mpb02_camera_rail {
 	struct regulator_desc desc;
 	unsigned int selector;
+	bool defer_voltage;
 };
 
 static int s2mpb02_camera_prepare_voltage(struct device *dev, struct regmap *map,
 					  const struct s2mpb02_camera_rail *rail)
 {
-	unsigned int reg = rail->desc.enable_reg;
+	const struct regulator_desc *desc = &rail->desc;
 	unsigned int value, previous;
 	int ret;
 
-	ret = regmap_read(map, reg, &value);
+	ret = regmap_read(map, desc->vsel_reg, &value);
 	if (ret)
 		return ret;
-	if ((value & S2MPB02_LDO_VSEL_MASK) == rail->selector)
+	previous = value & desc->vsel_mask;
+	if (previous == rail->selector)
 		return 0;
-	if (value & S2MPB02_LDO_ENABLE)
+	ret = regmap_read(map, desc->enable_reg, &value);
+	if (ret)
+		return ret;
+	if (value & desc->enable_mask)
 		return dev_err_probe(dev, -EBUSY, "%s active at unexpected voltage\n",
-				     rail->desc.name);
-	previous = value & S2MPB02_LDO_VSEL_MASK;
-	ret = regmap_update_bits(map, reg, S2MPB02_LDO_VSEL_MASK, rail->selector);
+				     desc->name);
+	ret = regmap_update_bits(map, desc->vsel_reg, desc->vsel_mask, rail->selector);
 	if (ret)
 		return ret;
-	ret = regmap_read(map, reg, &value);
+	ret = regmap_read(map, desc->vsel_reg, &value);
 	if (ret)
 		return ret;
-	if ((value & (S2MPB02_LDO_VSEL_MASK | S2MPB02_LDO_ENABLE)) != rail->selector)
+	if ((value & desc->vsel_mask) != rail->selector)
 		return dev_err_probe(dev, -EIO, "%s voltage readback failed\n",
-				     rail->desc.name);
+				     desc->name);
+	ret = regmap_read(map, desc->enable_reg, &value);
+	if (ret)
+		return ret;
+	if (value & desc->enable_mask)
+		return dev_err_probe(dev, -EIO, "%s enabled during voltage update\n",
+				     desc->name);
 	dev_info(dev, "%s disabled selector %#x -> %#x\n",
-		 rail->desc.name, previous, rail->selector);
+		 desc->name, previous, rail->selector);
 	return 0;
 }
 
@@ -91,30 +116,53 @@ static const struct regulator_ops s2mpb02_camera_ops = {
 	.is_enabled = regulator_is_enabled_regmap,
 };
 
-#define S2MPB02_FIXED_LDO(_name, _node, _reg, _uv, _step)		\
-	{							\
-		.desc = {					\
-			.name = _name,				\
-			.of_match = _node,			\
-			.regulators_node = "regulators",	\
-			.type = REGULATOR_VOLTAGE,		\
-			.ops = &s2mpb02_camera_ops,		\
-			.owner = THIS_MODULE,			\
-			.n_voltages = 1,			\
-			.fixed_uV = _uv,				\
-			.enable_reg = _reg,			\
-			.enable_mask = S2MPB02_LDO_ENABLE,	\
-			.enable_time = 180,			\
-		},						\
-		.selector = (_uv - 600000) / _step,		\
+#define S2MPB02_FIXED_RAIL(_name, _node, _uv, _min, _step, _ereg, _emask,	\
+			   _vreg, _vmask, _time, _defer)			\
+	{								\
+		.desc = {						\
+			.name = _name,					\
+			.of_match = _node,				\
+			.regulators_node = "regulators",		\
+			.type = REGULATOR_VOLTAGE,			\
+			.ops = &s2mpb02_camera_ops,			\
+			.owner = THIS_MODULE,				\
+			.n_voltages = 1,					\
+			.fixed_uV = _uv,					\
+			.enable_reg = _ereg,				\
+			.enable_mask = _emask,				\
+			.vsel_reg = _vreg,				\
+			.vsel_mask = _vmask,				\
+			.enable_time = _time,				\
+		},							\
+		.selector = (_uv - _min) / _step,			\
+		.defer_voltage = _defer,					\
 	}
 
+#define S2MPB02_FIXED_LDO(_name, _node, _reg, _uv, _step, _defer)		\
+	S2MPB02_FIXED_RAIL(_name, _node, _uv, 600000, _step, _reg,		\
+			    S2MPB02_LDO_ENABLE, _reg, S2MPB02_LDO_VSEL_MASK,	\
+			    180, _defer)
+
 static struct s2mpb02_camera_rail s2mpb02_camera_rails[] = {
-	S2MPB02_FIXED_LDO("camera-front-dvdd-1v05", "ldo5", S2MPB02_LDO5_CTRL, 1050000, 12500),
-	S2MPB02_FIXED_LDO("camera-front-rom-1v8", "ldo6", S2MPB02_LDO6_CTRL, 1800000, 25000),
-	S2MPB02_FIXED_LDO("camera-front-avdd-2v8", "ldo13", S2MPB02_LDO13_CTRL, 2800000, 25000),
-	S2MPB02_FIXED_LDO("camera-front-af-2v8", "ldo16", S2MPB02_LDO16_CTRL, 2800000, 25000),
-	S2MPB02_FIXED_LDO("camera-rear-rom-1v8", "ldo17", S2MPB02_LDO17_CTRL, 1800000, 25000),
+	S2MPB02_FIXED_LDO("camera-front-dvdd-1v05", "ldo5", S2MPB02_LDO5_CTRL, 1050000, 12500, false),
+	S2MPB02_FIXED_LDO("camera-front-rom-1v8", "ldo6", S2MPB02_LDO6_CTRL, 1800000, 25000, false),
+	S2MPB02_FIXED_LDO("camera-front-avdd-2v8", "ldo13", S2MPB02_LDO13_CTRL, 2800000, 25000, false),
+	S2MPB02_FIXED_LDO("camera-front-af-2v8", "ldo16", S2MPB02_LDO16_CTRL, 2800000, 25000, false),
+	S2MPB02_FIXED_LDO("camera-rear-rom-1v8", "ldo17", S2MPB02_LDO17_CTRL, 1800000, 25000, false),
+	S2MPB02_FIXED_LDO("camera-rear-comp-noret", "ldo1", S2MPB02_LDO1_CTRL, 950000, 12500, true),
+	S2MPB02_FIXED_LDO("camera-rear-comp-core-1v0", "ldo2", S2MPB02_LDO2_CTRL, 1000000, 12500, true),
+	S2MPB02_FIXED_LDO("camera-rear-dvdd-1v05", "ldo3", S2MPB02_LDO3_CTRL, 1050000, 12500, true),
+	S2MPB02_FIXED_LDO("camera-rear-comp-ret", "ldo4", S2MPB02_LDO4_CTRL, 1050000, 12500, true),
+	S2MPB02_FIXED_LDO("camera-rear-iovdd-1v8", "ldo7", S2MPB02_LDO7_CTRL, 1800000, 25000, true),
+	S2MPB02_FIXED_LDO("camera-rear-comp-iovdd-1v8", "ldo8", S2MPB02_LDO8_CTRL, 1800000, 25000, true),
+	S2MPB02_FIXED_LDO("camera-rear-comp-avdd-1v8", "ldo9", S2MPB02_LDO9_CTRL, 1800000, 25000, true),
+	S2MPB02_FIXED_LDO("camera-rear-avdd-2v95", "ldo11", S2MPB02_LDO11_CTRL, 2950000, 25000, true),
+	S2MPB02_FIXED_LDO("camera-rear-af-2v8", "ldo12", S2MPB02_LDO12_CTRL, 2800000, 25000, true),
+	S2MPB02_FIXED_LDO("camera-rear-ois-vm-2v8", "ldo14", S2MPB02_LDO14_CTRL, 2800000, 25000, true),
+	S2MPB02_FIXED_LDO("camera-rear-ois-vdd-2v8", "ldo15", S2MPB02_LDO15_CTRL, 2800000, 25000, true),
+	S2MPB02_FIXED_RAIL("camera-rear-comp-core-0v8", "buck2", 800000, 400000, 6250,
+			    S2MPB02_BUCK2_CTRL1, S2MPB02_BUCK_ENABLE,
+			    S2MPB02_BUCK2_CTRL2, S2MPB02_BUCK_VSEL_MASK, 100, true),
 };
 
 static int s2mpb02_register_camera_rails(struct device *dev, struct regmap *map)
@@ -135,9 +183,11 @@ static int s2mpb02_register_camera_rails(struct device *dev, struct regmap *map)
 
 		if (!child || !of_device_is_available(child))
 			continue;
-		ret = s2mpb02_camera_prepare_voltage(dev, map, rail);
-		if (ret)
-			return ret;
+		if (!rail->defer_voltage) {
+			ret = s2mpb02_camera_prepare_voltage(dev, map, rail);
+			if (ret)
+				return ret;
+		}
 		config.driver_data = rail;
 		rdev = devm_regulator_register(dev, &rail->desc, &config);
 		if (IS_ERR(rdev))
