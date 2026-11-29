@@ -3261,3 +3261,13 @@ repeated MMIO conflict in the recovery boot log. The build is opt-in via
   with all virtual-channel DMA disabled.
 - Added read-only 73C3 stream status and a rear module ROM check
   for the board's companion firmware.
+
+
+## 2026-11-30 — Verify the stock C3 firmware source
+
+- Match the rear ROM header CRC length to Samsung's calibration
+  map rule and diagnose header CRC, firmware bounds and firmware
+  CRC independently.
+- Confirmed that the rear ROM has no LY firmware range. Matched
+  the correct C3 binary and its internal CRC to the stock system
+  image for use in the subsequent SPI1 bring-up.

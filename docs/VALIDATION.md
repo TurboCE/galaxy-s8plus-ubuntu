@@ -8591,3 +8591,32 @@ and completed two 18-frame V4L2 captures. After the final
 bulk-read trial the desktop BOOT hash matched, but networking
 and the USB console did not respond on that restart. The
 five-byte ROM trial is built and still needs hardware validation.
+
+
+## 2026-11-30 — Rear ROM CRC and stock C3 firmware selection
+
+With the verified five-byte SPI0 reads the long-transfer timeout
+did not recur. A fixed 0x170-byte header checksum failed.
+Samsung's read path uses 0x1df as the inclusive header end for
+calibration map versions below five and the FROM header end
+field for later maps. Applying that rule passed the actual ROM
+header checksum. The LY firmware start and end were both
+0xffffffff, so the diagnostic rejected the range before reading
+any firmware payload.
+
+The known S5K2L2 and S5K3H1 pairing selects
+companion_fw_2l2_3h1.bin in the stock driver. Extracted it from
+/vendor/firmware in the locally retained stock system image and
+matched it byte-for-byte to the earlier inventory. It has
+228944 bytes, trailer revision F12LLKI0122 and SHA-256
+e87145a3ba903f3b509bf447c9e791906a8a2a65fe195cee63cca918e79f5212.
+The stock little-endian trailer contains CRC32 0xca772198,
+which matched the CRC of all bytes preceding the trailer
+checksum. The binary stays in ignored local artifacts. SPI1
+transport, C3 SRAM hardware checksum, companion stream enable
+and CSIS0 reception remain unverified.
+
+Both read-only BOOT trials returned automatically to TWRP.
+Restored the full preceding Ubuntu BOOT, verified its hash
+and confirmed two 18-frame front-camera V4L2 MMAP runs, GDM
+and Wi-Fi on the restored Ubuntu system.

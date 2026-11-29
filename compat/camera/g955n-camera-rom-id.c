@@ -5,6 +5,7 @@
  */
 #include <linux/cleanup.h>
 #include <linux/crc32.h>
+#include <linux/ctype.h>
 #include <linux/delay.h>
 #include <linux/i2c.h>
 #include <linux/module.h>
@@ -16,8 +17,12 @@
 #include <linux/unaligned.h>
 
 #define CAMERA_HEADER_LENGTH 5
-#define DREAM2_FROM_HEADER_CRC_LENGTH 0x170
-#define DREAM2_FROM_HEADER_CRC_OFFSET 0x0ffc
+#define DREAM2_FROM_HEADER_MAX 0x0ffc
+#define DREAM2_FROM_HEADER_END 0x0024
+#define DREAM2_FROM_HEADER_MODEL 0x0040
+#define DREAM2_FROM_CAL_MAP 0x0060
+#define DREAM2_FROM_CAL_MAP_HEADER_END 5
+#define DREAM2_FROM_LEGACY_HEADER_END 0x01df
 #define DREAM2_FROM_COMPANION_LY_BOUNDS 0x00e0
 #define DREAM2_FROM_COMPANION_LY_CRC 0x21efc
 #define DREAM2_FROM_COMPANION_FW_MAX (110 * 1024)
@@ -100,8 +105,10 @@ static int g955n_rear_read(struct device *dev, u8 *header)
 static int g955n_check_companion_rom(struct device *dev)
 {
 	struct g955n_camera_rom *rom = dev_get_drvdata(dev);
-	u8 data[DREAM2_FROM_HEADER_CRC_LENGTH], stored_crc[4];
-	u32 start, end, offset, crc;
+	u8 data[DREAM2_FROM_CRC_CHUNK], stored_crc[4];
+	u32 start, end, offset, crc, header_end, expected;
+	unsigned int map_version;
+	char map[5];
 	int ret, shutdown;
 
 	guard(mutex)(&rom->lock);
@@ -109,25 +116,58 @@ static int g955n_check_companion_rom(struct device *dev)
 	if (ret)
 		return ret;
 	usleep_range(2000, 3000);
+	/* The calibration map version selects the stock header CRC length. */
 	ret = g955n_rear_rom_read(dev, 0, data, sizeof(data));
 	if (ret)
 		goto off;
-	ret = g955n_rear_rom_read(dev, DREAM2_FROM_HEADER_CRC_OFFSET, stored_crc, sizeof(stored_crc));
-	if (ret)
+	memcpy(map, data + DREAM2_FROM_CAL_MAP, sizeof(map) - 1);
+	map[sizeof(map) - 1] = '\0';
+	if (map[0] != 'V' || !isdigit(map[1]) || kstrtouint(map + 1, 10, &map_version)) {
+		ret = -EINVAL;
+		dev_warn(dev, "C3 ROM calibration map version invalid\n");
 		goto off;
-	ret = -EBADMSG;
-	if ((crc32_le(~0U, data, sizeof(data)) ^ ~0U) != get_unaligned_le32(stored_crc))
-		goto off;
-
+	}
+	header_end = map_version < DREAM2_FROM_CAL_MAP_HEADER_END ?
+		DREAM2_FROM_LEGACY_HEADER_END : get_unaligned_le32(data + DREAM2_FROM_HEADER_END);
 	start = get_unaligned_le32(data + DREAM2_FROM_COMPANION_LY_BOUNDS);
 	end = get_unaligned_le32(data + DREAM2_FROM_COMPANION_LY_BOUNDS + 4);
 	ret = -ENODEV;
-	if (strcmp(g955n_camera_model(data + 0x40, false), "S5K2L2"))
+	if (strcmp(g955n_camera_model(data + DREAM2_FROM_HEADER_MODEL, false), "S5K2L2"))
 		goto off;
 	ret = -ERANGE;
-	if (start <= DREAM2_FROM_HEADER_CRC_OFFSET || end < start ||
-	    end >= DREAM2_FROM_COMPANION_LY_CRC || end - start >= DREAM2_FROM_COMPANION_FW_MAX)
+	if (header_end < DREAM2_FROM_COMPANION_LY_BOUNDS + 7 ||
+	    header_end >= DREAM2_FROM_HEADER_MAX) {
+		dev_warn(dev, "C3 ROM header end invalid: %#x for calibration map %u\n",
+			 header_end, map_version);
 		goto off;
+	}
+	crc = crc32_le(~0U, data, min_t(size_t, header_end + 1, sizeof(data)));
+	for (offset = sizeof(data); offset <= header_end;) {
+		size_t length = min_t(size_t, header_end - offset + 1, sizeof(data));
+
+		ret = g955n_rear_rom_read(dev, offset, data, length);
+		if (ret)
+			goto off;
+		crc = crc32_le(crc, data, length);
+		offset += length;
+	}
+	ret = g955n_rear_rom_read(dev, DREAM2_FROM_HEADER_MAX, stored_crc, sizeof(stored_crc));
+	if (ret)
+		goto off;
+	expected = get_unaligned_le32(stored_crc);
+	ret = -EBADMSG;
+	if ((crc ^ ~0U) != expected) {
+		dev_warn(dev, "C3 ROM header CRC mismatch for %u bytes: %#08x != %#08x\n",
+			 header_end + 1, crc ^ ~0U, expected);
+		goto off;
+	}
+
+	ret = -ERANGE;
+	if (start <= DREAM2_FROM_HEADER_MAX || end < start ||
+	    end >= DREAM2_FROM_COMPANION_LY_CRC || end - start >= DREAM2_FROM_COMPANION_FW_MAX) {
+		dev_warn(dev, "C3 ROM firmware range invalid: %#x-%#x\n", start, end);
+		goto off;
+	}
 
 	crc = ~0U;
 	for (offset = start; offset <= end;) {
@@ -143,8 +183,12 @@ static int g955n_check_companion_rom(struct device *dev)
 	if (ret)
 		goto off;
 	ret = -EBADMSG;
-	if ((crc ^ ~0U) != get_unaligned_le32(stored_crc))
+	expected = get_unaligned_le32(stored_crc);
+	if ((crc ^ ~0U) != expected) {
+		dev_warn(dev, "C3 ROM firmware CRC mismatch: %#08x != %#08x\n",
+			 crc ^ ~0U, expected);
 		goto off;
+	}
 
 	dev_info(dev, "C3 LY firmware ROM CRC valid, %u bytes at %#08x\n",
 		 end - start + 1, start);
