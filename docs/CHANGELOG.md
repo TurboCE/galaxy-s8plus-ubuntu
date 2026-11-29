@@ -3226,3 +3226,12 @@ repeated MMIO conflict in the recovery boot log. The build is opt-in via
 - Restored the verified full BOOT after refreshing protected
   partition backups. Rechecked GNOME Wayland, USB, Wi-Fi and
   front-camera capture on the restored boot.
+
+
+## 2026-11-30 — Isolate the rear-camera I2C controller
+
+- Verified HSI2C1 enumeration in a read-only initramfs boot with
+  DECON handoff disabled. The handset returned to TWRP on its own
+  and the previous Ubuntu desktop BOOT was restored.
+- Added the rear-camera clock and S2MPB02 read-only snapshot and
+  a scoped DPU1 page-table fault logging proposal.

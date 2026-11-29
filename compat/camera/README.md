@@ -232,7 +232,18 @@ stock S5K2L2 modes use four data lanes, including the 2016×1512
 A BOOT trial that enabled it at the stock 400 kHz reached
 the Ubuntu root filesystem and then hit a DECON page-table-walk
 fault during display handoff. The previous BOOT has been restored.
-The trial did not establish whether HSI2C1 registered.
+A follow-up read-only initramfs trial with DECON disabled
+registered HSI2C1. Its sensor and companion remain unpowered.
+
+For the rear control path, the optional
+`g955n-rear-camera-state` module reads the PERIC1 clock gate,
+Q-channel and current S2MPB02 supply controls. It does not access
+the rear I²C controller or sensor and exits with `ECANCELED` after
+printing the snapshot. A read-only initramfs trial can report the
+adapter through the `rear-i2c` USB diagnostic command. Include
+`g955n-rear-camera-i2c.dtsi` in a board tree with the HSI2C1 node.
+For this trial enable USB diagnostics and recovery return, keep
+the root read-only, and disable DECON handoff.
 
 Cross-check those board assignments against the Samsung
 `exynos8895-dream2lte_common.dtsi` and

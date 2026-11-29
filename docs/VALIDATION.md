@@ -8449,3 +8449,38 @@ The front camera passed two independent 18-frame V4L2 MMAP
 runs at 9.5 and 9.7 fps. The built-in bottom speaker remained
 the default audio node. Removed the rear-I2C trial recovery
 timer. Rear sensor capture remains unverified.
+
+
+## 2026-11-30 — Rear I2C enumeration and automatic rollback
+
+Scoped the rear-camera trial to HSI2C1, disabled DECON handoff,
+and stopped in the initramfs after the read-only UFS check. The
+ARM64 Image was unchanged. The initramfs added a read-only USB
+query for the adapter name. DT comparison showed only the trial
+boot arguments, the disabled DECON node and the HSI2C1 changes.
+No S5K2L2 or 73C3 client was declared.
+
+USB serial reported `SM-G955N REAR I2C i2c-0 exynos5-i2c` and
+`Read-only check complete`. The initramfs returned to TWRP
+automatically. Verified the protected partitions and restored
+the entire previously working BOOT. Normal GNOME, connected
+Wi-Fi, USB, and two independent 18-frame front-camera streams
+were available again. Registration on a boot with DECON active
+and communication with the rear sensor and companion remain open.
+
+On the restored desktop boot the one-shot readback found the
+66.625 MHz controller input clock, forced-on gate and asserted
+Q-channel even while the rear controller was disabled. The
+S2MPB02 BUCK2 enable bits and all twelve sampled rear LDO enable
+bits were clear. For example, the dormant sensor analog LDO11
+selector was 0x58, corresponding to 2.8 V. Samsung's normal-on
+sequence explicitly selects 2.95 V for that rail. These idle
+readings do not qualify a powered sequence or the companion's
+voltage selection.
+
+Applied proposal 0150 to the matching 6.18 Exynos IOMMU source
+and compiled the object with W=1. It records the programmed
+page-table base and software L1 descriptor for a DPU1 fault.
+It was not installed and does not claim a fix for the display
+panic. The verified desktop BOOT retains the current translated
+DECON/Panfrost path.

@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: GPL-2.0-only
+
+/*
+ * Camera control bus 0 on the SM-G955N. Leave the sensor and the 73C3
+ * uninstantiated until their power and reset sequence is available.
+ */
+&{/soc@0/i2c@10990000} {
+	#address-cells = <1>;
+	#size-cells = <0>;
+	clock-frequency = <400000>;
+	status = "okay";
+};

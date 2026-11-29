@@ -1,0 +1,33 @@
+Subject: [PATCH] iommu: preserve SM-G955N DPU1 page-table fault evidence
+
+Record the programmed table, software descriptor and controller state in
+the retained kernel log before a DPU1 page-table-walk panic.
+
+diff --git a/drivers/iommu/exynos-iommu.c b/drivers/iommu/exynos-iommu.c
+--- a/drivers/iommu/exynos-iommu.c
++++ b/drivers/iommu/exynos-iommu.c
+@@ -562,8 +562,24 @@
+ 	dev_err(data->sysmmu, "%s: [%s] %s FAULT occurred at %#x\n",
+ 		dev_name(data->master),
+ 		fault->type == IOMMU_FAULT_READ ? "READ" : "WRITE",
+ 		fault->name, fault->addr);
++	/*
++	 * Preserve the page-table evidence for the boot framebuffer fault
++	 * on dream2lteks, whose production kernel has no dynamic debugfs.
++	 */
++	if (of_machine_is_compatible("samsung,dream2lteks") &&
++	    !strcmp(dev_name(data->sysmmu), "12910000.iommu") &&
++	    !strcmp(fault->name, "PTW") && data->pgtable) {
++		sysmmu_pte_t *entry = section_entry(phys_to_virt(data->pgtable), fault->addr);
++
++		dev_err(data->sysmmu,
++			"DPU1 PTW: hw_base=%#x sw_table=%pa ctrl=%#x cfg=%#x status=%#x l1=%#x\n",
++			readl(SYSMMU_REG(data, pt_base)), &data->pgtable,
++			readl(data->sfrbase + REG_MMU_CTRL),
++			readl(data->sfrbase + REG_MMU_CFG),
++			readl(data->sfrbase + REG_MMU_STATUS), READ_ONCE(*entry));
++	}
+ 	dev_dbg(data->sysmmu, "Page table base: %pa\n", &data->pgtable);
+ 	ent = section_entry(phys_to_virt(data->pgtable), fault->addr);
+ 	dev_dbg(data->sysmmu, "\tLv1 entry: %#x\n", *ent);
+ 	if (lv1ent_page(ent)) {

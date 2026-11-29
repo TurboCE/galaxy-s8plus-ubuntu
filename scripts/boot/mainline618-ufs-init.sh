@@ -65,6 +65,15 @@ usb_diagnostics() {
             status)
                 printf 'SM-G955N USB DIAG %s\n' "$("$BB" uname -r)"
                 ;;
+            rear-i2c)
+                found=0
+                for adapter in /sys/bus/platform/devices/10990000.i2c/i2c-*; do
+                    [ -r "$adapter/name" ] || continue
+                    printf 'SM-G955N REAR I2C %s %s\n' "${adapter##*/}" "$("$BB" cat "$adapter/name")"
+                    found=1
+                done
+                [ "$found" -eq 1 ] || printf 'SM-G955N REAR I2C unavailable\n'
+                ;;
             log)
                 printf 'SM-G955N LOG BEGIN\n'
                 "$BB" dmesg
