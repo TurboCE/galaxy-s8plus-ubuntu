@@ -3245,3 +3245,11 @@ repeated MMIO conflict in the recovery boot log. The build is opt-in via
   successful register read initially faulted during cleanup.
 - Verified model and revision, the inactive power rails after
   the test and automatic TWRP return.
+
+
+## 2026-11-30 — Verify rear S5K2L2 sensor streaming
+
+- Added a bounded Set B sensor-only stream probe and fixed the
+  rear HSI2C controller's FIFO depth for long setfile writes.
+- Verified advancing 2016×1512 frame counts, return to standby,
+  automatic TWRP return and restoration of the desktop BOOT.

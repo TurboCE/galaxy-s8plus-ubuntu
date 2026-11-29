@@ -8525,3 +8525,33 @@ entire preceding desktop BOOT was restored and matched its
 recorded hash. No camera CSI receiver or IOMMU owner was added
 by the trial. Rear capture, autofocus and the simultaneous
 desktop and rear-camera boot remain open.
+
+
+## 2026-11-30 — Rear S5K2L2 frame-counter qualification
+
+Generated the global table and 2016×1512 30 fps mode from the
+stock Set B source. Checked 733 global transactions, eight
+bursts, the 1,186-byte maximum transfer and the 12.288 ms delay.
+The diagnostics ran in a read-only initramfs with DECON disabled
+and without adding a CSIS0 receiver or another IOMMU client.
+
+The existing Exynos8895 HSI2C driver timed out on transaction
+13, the first and largest burst. Small sensor ID transactions
+and the power-down sequence still passed. Samsung's reference
+driver limits the polling TX FIFO to 16 bytes and checks the
+FIFO-full bit in the IRQ handler. The 6.18 variant assumes a
+64-byte FIFO. Proposal 0151 adds a camera-specific 16-byte
+variant without changing the ordinary Exynos8895 compatible.
+Rebuilt the kernel with the same configuration, release and
+exported symbol versions. The repeat used the same initramfs
+and setfile with the new variant selected only on HSI2C1.
+
+The repeat read sensor model 0x20c2 and revision 0xa3, then
+observed eight changes in the sensor frame counter and verified
+the standby value. The shutdown snapshot showed all thirteen
+rear rail enable bits clear. No HSI2C timeout or camera kernel
+fault appeared in the retained USB log. The handset returned
+to TWRP automatically and the entire original desktop BOOT
+matched its hash after restoration. This proves that the sensor
+generates frames; reception on CSIS0, DMA payload, V4L2 capture
+and autofocus remain unverified.

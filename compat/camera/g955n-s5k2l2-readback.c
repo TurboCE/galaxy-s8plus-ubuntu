@@ -10,6 +10,117 @@
 #include <linux/regulator/consumer.h>
 #include <linux/slab.h>
 
+static bool stream_probe;
+module_param(stream_probe, bool, 0400);
+MODULE_PARM_DESC(stream_probe, "Test the stock 2016x1512 frame counter after ID");
+
+#ifdef G955N_S5K2L2_SETFILE
+struct g955n_s5k2l2_write {
+	const u8 *data;
+	u16 len;
+	u16 delay_us;
+};
+
+#include "s5k2l2-setfile.generated.h"
+
+static int g955n_rear_write(struct i2c_client *client, const u8 *data, u16 len)
+{
+	int ret = i2c_master_send(client, data, len);
+
+	return ret < 0 ? ret : (ret == len ? 0 : -EIO);
+}
+
+static int g955n_rear_setfile(struct i2c_client *client,
+			      const struct g955n_s5k2l2_write *writes, size_t count)
+{
+	size_t i;
+	int ret;
+
+	msleep(3);
+	for (i = 0; i < count; i++) {
+		if (writes[i].delay_us) {
+			usleep_range(writes[i].delay_us, writes[i].delay_us + 100);
+			continue;
+		}
+		ret = g955n_rear_write(client, writes[i].data, writes[i].len);
+		if (ret)
+			return dev_err_probe(&client->dev, ret,
+					     "setfile transaction %zu failed\n", i);
+	}
+	return 0;
+}
+
+static int g955n_rear_frame_count(struct i2c_client *client, u8 *count)
+{
+	u8 address[] = { 0, 5 };
+	struct i2c_msg msgs[] = {
+		{ .addr = client->addr, .len = sizeof(address), .buf = address },
+		{ .addr = client->addr, .flags = I2C_M_RD, .len = 1, .buf = count },
+	};
+	int ret = i2c_transfer(client->adapter, msgs, ARRAY_SIZE(msgs));
+
+	return ret < 0 ? ret : (ret == ARRAY_SIZE(msgs) ? 0 : -EIO);
+}
+
+static int g955n_rear_test_stream(struct i2c_client *client)
+{
+	static const u8 start[] = { 0x01, 0x00, 0x01, 0x03 };
+	static const u8 stop[] = { 0x01, 0x00, 0x00 };
+	u8 previous = 0xff, count;
+	unsigned int i, changes = 0;
+	int ret, off;
+
+	ret = g955n_rear_setfile(client, s5k2l2_global, ARRAY_SIZE(s5k2l2_global));
+	if (ret)
+		return ret;
+	ret = g955n_rear_setfile(client, s5k2l2_mode, ARRAY_SIZE(s5k2l2_mode));
+	if (ret)
+		return ret;
+
+	ret = g955n_rear_write(client, start, sizeof(start));
+	if (!ret) {
+		ret = -ETIMEDOUT;
+		for (i = 0; i < 50; i++) {
+			int status = g955n_rear_frame_count(client, &count);
+
+			if (status) {
+				ret = status;
+				break;
+			}
+			if (count != 0xff && previous != 0xff && count != previous)
+				changes++;
+			previous = count;
+			if (changes == 8) {
+				ret = 0;
+				break;
+			}
+			msleep(20);
+		}
+	}
+
+	off = g955n_rear_write(client, stop, sizeof(stop));
+	if (!off) {
+		off = -ETIMEDOUT;
+		for (i = 0; i < 50; i++) {
+			int status = g955n_rear_frame_count(client, &count);
+
+			if (status || count == 0xff) {
+				off = status;
+				break;
+			}
+			msleep(20);
+		}
+	}
+	if (off)
+		dev_err(&client->dev, "rear sensor standby not confirmed: %d\n", off);
+	if (ret || off)
+		return ret ?: off;
+	dev_info(&client->dev, "rear 2016x1512 frame counter advanced %u times and returned to standby\n",
+		 changes);
+	return 0;
+}
+#endif
+
 enum rear_supply {
 	COMP_AVDD, COMP_IOVDD, COMP_CORE, COMP_BUCK, COMP_RET, SENSOR_AVDD,
 	OIS_IOVDD, OIS_VM, OIS_VDD, AF_VDD, SENSOR_IOVDD, SENSOR_DVDD, COMP_NORET,
@@ -144,6 +255,10 @@ static int g955n_s5k2l2_probe(struct i2c_client *client)
 
 	if (!of_machine_is_compatible("samsung,dream2lteks") || client->addr != 0x2d)
 		return -ENODEV;
+#ifndef G955N_S5K2L2_SETFILE
+	if (stream_probe)
+		return -EOPNOTSUPP;
+#endif
 	/* devm_clk_bulk_get retains the array until device resource release. */
 	rear = devm_kzalloc(dev, sizeof(*rear), GFP_KERNEL);
 	if (!rear)
@@ -184,6 +299,13 @@ static int g955n_s5k2l2_probe(struct i2c_client *client)
 		dev_info(dev, "rear camera sensor ID=%02x%02x revision=%02x\n",
 			 id[0], id[1], id[2]);
 		ret = id[0] == 0x20 && id[1] == 0xc2 ? 0 : -ENODEV;
+#ifdef G955N_S5K2L2_SETFILE
+		if (!ret && stream_probe) {
+			ret = id[2] == 0xa3 ? g955n_rear_test_stream(client) : -ENODEV;
+			if (ret)
+				dev_err_probe(dev, ret, "rear sensor stream test failed\n");
+		}
+#endif
 	} else {
 		ret = ret < 0 ? ret : -EIO;
 		dev_err_probe(dev, ret, "rear camera sensor register read failed\n");

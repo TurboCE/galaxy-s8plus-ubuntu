@@ -1,0 +1,43 @@
+Subject: [PATCH] i2c: use the 16-byte FIFO on Exynos8895 camera HSI2C
+
+The standalone rear-camera controller times out on the stock sensor
+setfile burst with the wider USI FIFO setting. Keep the Exynos8895
+interrupt handling and make the FIFO depth selectable in the DT.
+
+diff --git a/drivers/i2c/busses/i2c-exynos5.c b/drivers/i2c/busses/i2c-exynos5.c
+--- a/drivers/i2c/busses/i2c-exynos5.c
++++ b/drivers/i2c/busses/i2c-exynos5.c
+@@ -246,6 +246,12 @@
+ 	.hw		= I2C_TYPE_EXYNOS8895,
+ };
+ 
++/* The standalone camera controller uses the Samsung 16-byte FIFO. */
++static const struct exynos_hsi2c_variant exynos8895_cam_hsi2c_data = {
++	.fifo_depth	= 16,
++	.hw		= I2C_TYPE_EXYNOS8895,
++};
++
+ static const struct of_device_id exynos5_i2c_match[] = {
+ 	{
+ 		.compatible = "samsung,exynos5-hsi2c",
+@@ -262,6 +268,9 @@
+ 	}, {
+ 		.compatible = "samsung,exynosautov9-hsi2c",
+ 		.data = &exynosautov9_hsi2c_data
++	}, {
++		.compatible = "samsung,exynos8895-camera-hsi2c",
++		.data = &exynos8895_cam_hsi2c_data
+ 	}, {
+ 		.compatible = "samsung,exynos8895-hsi2c",
+ 		.data = &exynos8895_hsi2c_data
+diff --git a/Documentation/devicetree/bindings/i2c/i2c-exynos5.yaml b/Documentation/devicetree/bindings/i2c/i2c-exynos5.yaml
+--- a/Documentation/devicetree/bindings/i2c/i2c-exynos5.yaml
++++ b/Documentation/devicetree/bindings/i2c/i2c-exynos5.yaml
+@@ -36,6 +36,7 @@
+       - items:
+           - enum:
+               - samsung,exynos8890-hsi2c
++              - samsung,exynos8895-camera-hsi2c
+           - const: samsung,exynos8895-hsi2c
+       - items:
+           - enum:

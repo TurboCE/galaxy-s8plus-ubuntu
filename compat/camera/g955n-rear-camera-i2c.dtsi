@@ -5,6 +5,7 @@
  * uninstantiated until their power and reset sequence is available.
  */
 &{/soc@0/i2c@10990000} {
+	compatible = "samsung,exynos8895-camera-hsi2c", "samsung,exynos8895-hsi2c";
 	#address-cells = <1>;
 	#size-cells = <0>;
 	clock-frequency = <400000>;

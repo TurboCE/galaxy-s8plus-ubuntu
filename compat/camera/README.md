@@ -256,6 +256,19 @@ without installing a mode or starting any stream. It uses the
 stock 0.8 V C3 companion default and the stock cold-start
 sequence. Companion voltage binning is outside this ID test.
 
+For the optional sensor-only stream trial, generate
+`s5k2l2-setfile.generated.h` with `scripts/build_s5k2l2_setfile.py`
+using Samsung's `fimc-is-cis-2l2-setB.h`. Build the sensor module
+with `KCFLAGS=-DG955N_S5K2L2_SETFILE` and add
+`g955n.rear_camera_stream=1` to the cold-ID initramfs trial.
+The test loads the stock global and 2016×1512 mode, verifies
+that the sensor's frame counter advances, then checks standby
+before shutting down the rails. Apply proposal 0151 to the
+6.18 kernel to use the 16-byte FIFO selected by the rear I²C
+fragment. The wider FIFO setting timed out on the first
+1,186-byte setfile burst. CSIS0 reception and DMA are outside
+this sensor-only check.
+
 Cross-check those board assignments against the Samsung
 `exynos8895-dream2lte_common.dtsi` and
 `fimc-is-device-module-2l2.c` before enabling sensor power.

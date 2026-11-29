@@ -616,7 +616,11 @@ case " $("$BB" cat /proc/cmdline) " in
             stop 'Rear camera ID requires DECON handoff disabled'
         log 'Starting rear camera sensor identification'
         for module in regmap-i2c g955n-s2mpb02-torch g955n-s5k2l2-readback; do
-            if ! "$BB" insmod "/bin/$module.ko" >/run/g955n-rear-insmod.log 2>&1; then
+            set --
+            case "$module: $("$BB" cat /proc/cmdline) " in
+                g955n-s5k2l2-readback:*" g955n.rear_camera_stream=1 "*) set -- stream_probe=1 ;;
+            esac
+            if ! "$BB" insmod "/bin/$module.ko" "$@" >/run/g955n-rear-insmod.log 2>&1; then
                 log "$("$BB" cat /run/g955n-rear-insmod.log)"
                 stop "Rear camera module load failed: $module"
             fi
