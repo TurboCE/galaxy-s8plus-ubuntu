@@ -1,0 +1,19 @@
+Subject: media: select videobuf2 for the SM-G955N CSIS1 module
+
+Select the standard memory-mapped V4L2 queue dependencies for the
+out-of-tree SM-G955N CSIS1 capture driver.
+
+--- a/drivers/media/platform/samsung/Kconfig
++++ b/drivers/media/platform/samsung/Kconfig
+@@ -5,3 +5,11 @@
++config VIDEO_G955N_CSIS1_BUFFERING
++	tristate "SM-G955N CSIS1 capture queue support"
++	depends on VIDEO_DEV
++	select VIDEOBUF2_V4L2
++	select VIDEOBUF2_VMALLOC
++	help
++	  Enable videobuf2 for the SM-G955N CSIS1 capture module.
++
+ source "drivers/media/platform/samsung/exynos-gsc/Kconfig"
+ source "drivers/media/platform/samsung/exynos4-is/Kconfig"
+ source "drivers/media/platform/samsung/s3c-camif/Kconfig"

@@ -3198,3 +3198,9 @@ repeated MMIO conflict in the recovery boot log. The build is opt-in via
   device-tree-scoped unit for the front sensor and CSIS1 modules.
 - Read real BG10 frames from the video node on the initial boot,
   after an ordinary reboot and after RTC-woken s2idle.
+
+
+## 2026-11-29 — Add V4L2 MMAP streaming for the front camera
+
+- Use videobuf2 for queued BG10 frames while retaining blocking
+  V4L2 reads. Verify stream restart and RTC-woken s2idle on the handset.

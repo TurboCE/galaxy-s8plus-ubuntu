@@ -170,7 +170,7 @@ On kernels without the media core, the module retains the readback
 interface. The endpoint is ready for a receiver link and a capture
 queue later. The subdevice alone provides no application capture node.
 
-## V4L2 read capture trial
+## V4L2 front-camera capture
 
 Apply `g955n-csis1-video.dtsi` over the board tree with the S5K3H1
 sensor and CAM0 provider. It links the receiver to the sensor and
@@ -185,11 +185,17 @@ Install and enable `g955n-csis1-video.service` to load the sensor and
 receiver on boots with the CSIS1 endpoint. The native readback module
 can be restored from its backup when rolling back the camera trial.
 
-The video device advertises blocking V4L2 `read()` for one native
-little-endian BG10 frame per request at 1632×922. It reuses the tested
-DMA sequence and starts and stops the sensor through its V4L2 subdevice.
-Capture is limited to one read at a time. Streaming queues and the
-active-image crop remain pending.
+Apply kernel patch `0015-media-g955n-csis1-videobuf2.patch` with the
+camera media fragment to select the videobuf2 modules. With those
+dependencies, the video node supports standard MMAP streaming and
+`read()` at 1632×922 in little-endian BG10. A CAM0 scratch buffer
+receives each frame before copying it into the queued V4L2 buffer.
+The sensor stays powered while frames are queued. The driver stops
+DMA before accessing the scratch buffer and releases camera resources
+when the queue stops or runs dry.
+
+Kernels built with the media core alone retain single-frame `read()`.
+The active-image crop and higher-rate streaming remain open.
 
 For camera power failures, enable the front module's root-only
 `trace_power` parameter and run the existing `sensor_registers` check.

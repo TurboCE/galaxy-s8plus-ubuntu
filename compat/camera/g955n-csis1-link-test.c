@@ -34,6 +34,12 @@
 #include <media/v4l2-fh.h>
 #include <media/v4l2-ioctl.h>
 #include <media/v4l2-subdev.h>
+#if IS_REACHABLE(CONFIG_VIDEOBUF2_VMALLOC) && IS_REACHABLE(CONFIG_VIDEOBUF2_V4L2)
+#define G955N_CSIS1_STREAMING
+#include <linux/workqueue.h>
+#include <media/videobuf2-v4l2.h>
+#include <media/videobuf2-vmalloc.h>
+#endif
 #endif
 
 #define CAM_CMU_BASE		0x12c00000
@@ -122,6 +128,7 @@
 #define CSIS_HEIGHT		918
 /* Both storage modes write four additional rows in this sensor mode. */
 #define CSIS_DMA_HEIGHT		922
+#define CSIS_VIDEO_BYTES	(CSIS_WIDTH * CSIS_DMA_HEIGHT * sizeof(u16))
 #define CSIS_BUFFER_BYTES	SZ_4M
 #define CSIS_DMA_SENTINEL	0xa5
 
@@ -149,6 +156,7 @@ struct csis_capture {
 	struct device *dev;
 	void *pixels;
 	int (*stream)(struct csis_capture *request, bool on);
+	bool (*frame)(struct csis_capture *request, const void *pixels, unsigned int length);
 	bool pack12;
 };
 
@@ -455,6 +463,100 @@ static int g955n_csis1_observe(void __iomem *regs)
 	return i == 180 ? -ETIMEDOUT : 0;
 }
 
+static int g955n_csis1_grab_frame(void __iomem *regs, struct csis_capture *request,
+                                 struct device *dev, dma_addr_t iova, u8 *pixels,
+                                 unsigned int stride, unsigned int frame_bytes)
+{
+	u32 events = 0, rx_source, status;
+	unsigned int i;
+	int ret, stopped;
+
+	ret = readl_poll_timeout(regs + CSIS_INTERRUPT_SOURCE, status,
+				 status & CSIS_VC0_END, 150, 2000000);
+	if (ret)
+		return ret;
+	if (!request->frame)
+		pr_info(KBUILD_MODNAME ": first CSI frame source=%#08x before DMA enable\n", status);
+	writel(status, regs + CSIS_INTERRUPT_SOURCE);
+	writel(CSIS_DMA_UPDATE, regs + CSIS_DMA_BASE);
+	if (!request->frame)
+		pr_notice(KBUILD_MODNAME ": VC0 DMA armed with all eight slots mapped\n");
+	for (i = 0; i < (request->frame ? 1 : 2); i++) {
+		ret = readl_poll_timeout(regs + CSIS_DMA_INT_SOURCE, status,
+					 status & (CSIS_DMA_VC0_END | CSIS_DMA_ERRORS), 500, 500000);
+		events |= status;
+		if (ret || (status & CSIS_DMA_ERRORS))
+			break;
+		writel(status, regs + CSIS_DMA_INT_SOURCE);
+	}
+	rx_source = readl(regs + CSIS_INTERRUPT_SOURCE);
+	if (!request->frame)
+		pr_info(KBUILD_MODNAME ": VC0 DMA completed=%u events=%#08x rx=%#08x error=%#08x\n",
+			i, events, rx_source, readl(regs + CSIS_DMA_ERROR_CODE));
+	if (!request->frame)
+		pr_info(KBUILD_MODNAME ": VC0 DMA active control=%#08x format=%#08x\n",
+			readl(regs + CSIS_DMA_BASE + CSIS_DMA_ACTIVE), readl(regs + CSIS_DMA0_ACT_FMT));
+
+	/* Block the next frame and wait for the DMA engine to acknowledge abort. */
+	writel(CSIS_DMA_DISABLE, regs + CSIS_DMA_BASE);
+	writel(BIT(0), regs + CSIS_DMA_CTRL);
+	stopped = readl_poll_timeout(regs + CSIS_DMA_INT_SOURCE, status,
+				     status & CSIS_DMA_ABORT_DONE, 1000, 120000);
+	stopped = stopped ?: readl_poll_timeout(regs + CSIS_DMA_BASE + CSIS_DMA_ACTIVE,
+						status, !(status & BIT(0)), 1000, 120000);
+	if (stopped) {
+		/* Keep the IOVA valid if completion of outstanding writes is unknown. */
+		capture_unsafe = true;
+		pr_err(KBUILD_MODNAME ": VC0 DMA stop not confirmed, retaining mapped buffer\n");
+		if (request->dev)
+			__module_get(THIS_MODULE);
+		return stopped;
+	}
+	writel(0, regs + CSIS_DMA_CTRL);
+	writel(readl(regs + CSIS_DMA_INT_SOURCE), regs + CSIS_DMA_INT_SOURCE);
+	if (!request->frame)
+		pr_info(KBUILD_MODNAME ": VC0 DMA abort acknowledged and output inactive\n");
+	if (events & CSIS_DMA_VC0_END) {
+		unsigned int lines = 0;
+		unsigned int extent = CSIS_BUFFER_BYTES;
+
+		dma_sync_single_for_cpu(dev, iova, CSIS_BUFFER_BYTES, DMA_BIDIRECTIONAL);
+		for (i = 0; i < frame_bytes; i += stride)
+			if (memchr_inv(pixels + i, CSIS_DMA_SENTINEL, stride))
+				lines++;
+		while (extent && pixels[extent - 1] == CSIS_DMA_SENTINEL)
+			extent--;
+		if (lines != CSIS_DMA_HEIGHT || extent > frame_bytes) {
+			pr_err(KBUILD_MODNAME ": VC0 DMA extent failed: %u/%u rows, %u bytes (expected at most %u)\n",
+			       lines, CSIS_DMA_HEIGHT, extent, frame_bytes);
+			ret = -EIO;
+		} else if (!request->frame) {
+			pr_info(KBUILD_MODNAME ": VC0 RAW10 %u rows at %u bytes per row, tail intact\n",
+				lines, stride);
+		}
+		if (!ret && !request->pack12 && !request->frame) {
+			const __le16 *samples = (const __le16 *)pixels;
+			unsigned int outside = 0;
+			u16 minimum = U16_MAX, maximum = 0;
+
+			for (i = 0; i < frame_bytes / sizeof(*samples); i++) {
+				u16 value = le16_to_cpu(samples[i]);
+
+				outside += value > GENMASK(9, 0);
+				minimum = min(minimum, value);
+				maximum = max(maximum, value);
+			}
+			pr_info(KBUILD_MODNAME ": VC0 little-endian samples outside 10-bit range=%u varied=%u\n",
+				outside, minimum != maximum);
+			if (outside || minimum == maximum)
+				ret = -EIO;
+		}
+	}
+	if ((events & CSIS_DMA_ERRORS) || (rx_source & CSIS_RX_ERRORS))
+		ret = -EIO;
+	return ret;
+}
+
 static int g955n_csis1_capture(void __iomem *regs, struct csis_capture *request)
 {
 	static const unsigned int offsets[] = {
@@ -471,7 +573,6 @@ static int g955n_csis1_capture(void __iomem *regs, struct csis_capture *request)
 	struct page *pages;
 	dma_addr_t iova;
 	u8 *pixels;
-	u32 events = 0, rx_source, status;
 	unsigned int i;
 	int ret, stopped;
 	bool streaming = false;
@@ -555,88 +656,23 @@ static int g955n_csis1_capture(void __iomem *regs, struct csis_capture *request)
 			goto restore;
 		streaming = true;
 	}
-	ret = readl_poll_timeout(regs + CSIS_INTERRUPT_SOURCE, status,
-				 status & CSIS_VC0_END, 150, 2000000);
-	if (ret)
-		goto restore;
-	pr_info(KBUILD_MODNAME ": first CSI frame source=%#08x before DMA enable\n", status);
-	writel(status, regs + CSIS_INTERRUPT_SOURCE);
-	writel(CSIS_DMA_UPDATE, regs + CSIS_DMA_BASE);
-	pr_notice(KBUILD_MODNAME ": VC0 DMA armed with all eight slots mapped\n");
-	for (i = 0; i < 2; i++) {
-		ret = readl_poll_timeout(regs + CSIS_DMA_INT_SOURCE, status,
-					 status & (CSIS_DMA_VC0_END | CSIS_DMA_ERRORS), 500, 500000);
-		events |= status;
-		if (ret || (status & CSIS_DMA_ERRORS))
+	for (;;) {
+		ret = g955n_csis1_grab_frame(regs, request, dev, iova, pixels, stride, frame_bytes);
+		if (capture_unsafe) {
+			if (streaming)
+				request->stream(request, false);
+			return ret;
+		}
+		if (ret)
 			break;
-		writel(status, regs + CSIS_DMA_INT_SOURCE);
+		if (request->pixels)
+			memcpy(request->pixels, pixels, frame_bytes);
+		if (!request->frame || !request->frame(request, pixels, frame_bytes))
+			break;
+		memset(pixels, CSIS_DMA_SENTINEL, CSIS_BUFFER_BYTES);
+		dma_sync_single_for_device(dev, iova, CSIS_BUFFER_BYTES, DMA_BIDIRECTIONAL);
+		writel(readl(regs + CSIS_INTERRUPT_SOURCE), regs + CSIS_INTERRUPT_SOURCE);
 	}
-	rx_source = readl(regs + CSIS_INTERRUPT_SOURCE);
-	pr_info(KBUILD_MODNAME ": VC0 DMA completed=%u events=%#08x rx=%#08x error=%#08x\n",
-		i, events, rx_source, readl(regs + CSIS_DMA_ERROR_CODE));
-	pr_info(KBUILD_MODNAME ": VC0 DMA active control=%#08x format=%#08x\n",
-		readl(regs + CSIS_DMA_BASE + CSIS_DMA_ACTIVE), readl(regs + CSIS_DMA0_ACT_FMT));
-
-	/* Block the next frame and wait for the DMA engine to acknowledge abort. */
-	writel(CSIS_DMA_DISABLE, regs + CSIS_DMA_BASE);
-	writel(BIT(0), regs + CSIS_DMA_CTRL);
-	stopped = readl_poll_timeout(regs + CSIS_DMA_INT_SOURCE, status,
-				     status & CSIS_DMA_ABORT_DONE, 1000, 120000);
-	stopped = stopped ?: readl_poll_timeout(regs + CSIS_DMA_BASE + CSIS_DMA_ACTIVE,
-						status, !(status & BIT(0)), 1000, 120000);
-	if (stopped) {
-		/* Keep the IOVA valid if completion of outstanding writes is unknown. */
-		capture_unsafe = true;
-		pr_err(KBUILD_MODNAME ": VC0 DMA stop not confirmed, retaining mapped buffer\n");
-		if (request->dev)
-			__module_get(THIS_MODULE);
-		if (streaming)
-			request->stream(request, false);
-		return stopped;
-	}
-	writel(0, regs + CSIS_DMA_CTRL);
-	writel(readl(regs + CSIS_DMA_INT_SOURCE), regs + CSIS_DMA_INT_SOURCE);
-	pr_info(KBUILD_MODNAME ": VC0 DMA abort acknowledged and output inactive\n");
-	if (events & CSIS_DMA_VC0_END) {
-		unsigned int lines = 0;
-		unsigned int extent = CSIS_BUFFER_BYTES;
-
-		dma_sync_single_for_cpu(dev, iova, CSIS_BUFFER_BYTES, DMA_BIDIRECTIONAL);
-		for (i = 0; i < frame_bytes; i += stride)
-			if (memchr_inv(pixels + i, CSIS_DMA_SENTINEL, stride))
-				lines++;
-		while (extent && pixels[extent - 1] == CSIS_DMA_SENTINEL)
-			extent--;
-		if (lines != CSIS_DMA_HEIGHT || extent > frame_bytes) {
-			pr_err(KBUILD_MODNAME ": VC0 DMA extent failed: %u/%u rows, %u bytes (expected at most %u)\n",
-			       lines, CSIS_DMA_HEIGHT, extent, frame_bytes);
-			ret = -EIO;
-		} else {
-			pr_info(KBUILD_MODNAME ": VC0 RAW10 %u rows at %u bytes per row, tail intact\n",
-				lines, stride);
-		}
-		if (!ret && !request->pack12) {
-			const __le16 *samples = (const __le16 *)pixels;
-			unsigned int outside = 0;
-			u16 minimum = U16_MAX, maximum = 0;
-
-			for (i = 0; i < frame_bytes / sizeof(*samples); i++) {
-				u16 value = le16_to_cpu(samples[i]);
-
-				outside += value > GENMASK(9, 0);
-				minimum = min(minimum, value);
-				maximum = max(maximum, value);
-			}
-			pr_info(KBUILD_MODNAME ": VC0 little-endian samples outside 10-bit range=%u varied=%u\n",
-				outside, minimum != maximum);
-			if (outside || minimum == maximum)
-				ret = -EIO;
-		}
-	}
-	if ((events & CSIS_DMA_ERRORS) || (rx_source & CSIS_RX_ERRORS))
-		ret = -EIO;
-	if (!ret && request->pixels)
-		memcpy(request->pixels, pixels, frame_bytes);
 restore:
 	if (streaming) {
 		stopped = request->stream(request, false);
@@ -801,6 +837,7 @@ struct csis_video {
 	struct v4l2_device v4l2;
 	struct v4l2_async_notifier notifier;
 	struct mutex lock;
+	struct mutex sensor_lock;
 	struct video_device *video;
 	struct v4l2_subdev *sensor;
 	u32 sensor_pad;
@@ -809,6 +846,9 @@ struct csis_video {
 struct csis_video_capture {
 	struct csis_capture request;
 	struct csis_video *camera;
+#ifdef G955N_CSIS1_STREAMING
+	struct csis_stream *streaming;
+#endif
 };
 
 static bool video;
@@ -825,6 +865,7 @@ static int g955n_csis1_video_stream(struct csis_capture *request, bool on)
 	return v4l2_subdev_disable_streams(camera->sensor, camera->sensor_pad, BIT_ULL(0));
 }
 
+#ifndef G955N_CSIS1_STREAMING
 static ssize_t g955n_csis1_video_read(struct file *file, char __user *buf,
 				     size_t size, loff_t *pos)
 {
@@ -865,6 +906,191 @@ unlock:
 	mutex_unlock(&camera->lock);
 	return ret;
 }
+#else
+struct csis_stream {
+	struct video_device video;
+	struct vb2_queue queue;
+	struct work_struct work;
+	struct csis_video *camera;
+	spinlock_t lock;
+	struct list_head pending;
+	unsigned int sequence;
+	bool running;
+};
+
+struct csis_video_buffer {
+	struct vb2_v4l2_buffer vbuf;
+	struct list_head entry;
+};
+
+static int g955n_csis1_queue_setup(struct vb2_queue *q, unsigned int *buffers,
+				   unsigned int *planes, unsigned int sizes[],
+				   struct device *alloc_devs[])
+{
+	if (*planes)
+		return *planes != 1 || sizes[0] < CSIS_VIDEO_BYTES ? -EINVAL : 0;
+	*planes = 1;
+	sizes[0] = CSIS_VIDEO_BYTES;
+	return 0;
+}
+
+static void g955n_csis1_queue_buffer(struct vb2_buffer *vb)
+{
+	struct csis_stream *stream = vb2_get_drv_priv(vb->vb2_queue);
+	struct csis_video_buffer *buf = container_of(to_vb2_v4l2_buffer(vb),
+							    struct csis_video_buffer, vbuf);
+
+	spin_lock(&stream->lock);
+	list_add_tail(&buf->entry, &stream->pending);
+	if (stream->running)
+		queue_work(system_freezable_wq, &stream->work);
+	spin_unlock(&stream->lock);
+}
+
+static bool g955n_csis1_deliver_frame(struct csis_capture *request, const void *pixels,
+				      unsigned int size)
+{
+	struct csis_video_capture *frame = container_of(request, struct csis_video_capture, request);
+	struct csis_stream *stream = frame->streaming;
+	struct csis_video_buffer *buf;
+	struct vb2_buffer *vb;
+	void *target;
+	bool more;
+
+	spin_lock(&stream->lock);
+	if (!stream->running || list_empty(&stream->pending)) {
+		spin_unlock(&stream->lock);
+		return false;
+	}
+	buf = list_first_entry(&stream->pending, struct csis_video_buffer, entry);
+	list_del(&buf->entry);
+	spin_unlock(&stream->lock);
+
+	vb = &buf->vbuf.vb2_buf;
+	target = vb2_plane_vaddr(vb, 0);
+	if (target) {
+		memcpy(target, pixels, size);
+		vb2_set_plane_payload(vb, 0, size);
+		vb->timestamp = ktime_get_ns();
+		buf->vbuf.sequence = stream->sequence++;
+		buf->vbuf.field = V4L2_FIELD_NONE;
+	}
+	vb2_buffer_done(vb, target ? VB2_BUF_STATE_DONE : VB2_BUF_STATE_ERROR);
+	spin_lock(&stream->lock);
+	more = stream->running && !list_empty(&stream->pending);
+	spin_unlock(&stream->lock);
+	return more;
+}
+
+static void g955n_csis1_capture_work(struct work_struct *work)
+{
+	struct csis_stream *stream = container_of(work, struct csis_stream, work);
+	struct csis_video *camera = stream->camera;
+	struct csis_video_capture frame = {
+		.camera = camera,
+		.streaming = stream,
+		.request.stream = g955n_csis1_video_stream,
+		.request.frame = g955n_csis1_deliver_frame,
+	};
+	bool pending;
+	int ret = -ENODEV;
+
+	spin_lock(&stream->lock);
+	pending = stream->running && !list_empty(&stream->pending);
+	spin_unlock(&stream->lock);
+	if (!pending)
+		return;
+
+	mutex_lock(&camera->sensor_lock);
+	if (camera->sensor) {
+		frame.request.dev = camera->v4l2.dev;
+		ret = g955n_csis1_run(&frame.request);
+	}
+	mutex_unlock(&camera->sensor_lock);
+	if (ret) {
+		dev_err_ratelimited(camera->v4l2.dev, "capture queue stopped: %d\n", ret);
+		spin_lock(&stream->lock);
+		stream->running = false;
+		spin_unlock(&stream->lock);
+		vb2_queue_error(&stream->queue);
+	}
+}
+
+static int g955n_csis1_start_streaming(struct vb2_queue *q, unsigned int count)
+{
+	struct csis_stream *stream = vb2_get_drv_priv(q);
+
+	spin_lock(&stream->lock);
+	stream->sequence = 0;
+	stream->running = true;
+	queue_work(system_freezable_wq, &stream->work);
+	spin_unlock(&stream->lock);
+	return 0;
+}
+
+static void g955n_csis1_stop_streaming(struct vb2_queue *q)
+{
+	struct csis_stream *stream = vb2_get_drv_priv(q);
+	struct csis_video_buffer *buf, *next;
+
+	spin_lock(&stream->lock);
+	stream->running = false;
+	spin_unlock(&stream->lock);
+	cancel_work_sync(&stream->work);
+	list_for_each_entry_safe(buf, next, &stream->pending, entry) {
+		list_del(&buf->entry);
+		vb2_buffer_done(&buf->vbuf.vb2_buf, VB2_BUF_STATE_ERROR);
+	}
+}
+
+static const struct vb2_ops g955n_csis1_queue_ops = {
+	.queue_setup = g955n_csis1_queue_setup,
+	.buf_queue = g955n_csis1_queue_buffer,
+	.start_streaming = g955n_csis1_start_streaming,
+	.stop_streaming = g955n_csis1_stop_streaming,
+};
+
+static void g955n_csis1_stream_release(struct video_device *vdev)
+{
+	struct csis_stream *stream = container_of(vdev, struct csis_stream, video);
+
+	kfree(stream);
+}
+
+static struct video_device *g955n_csis1_alloc_video(struct csis_video *camera)
+{
+	struct csis_stream *stream;
+	struct vb2_queue *q;
+	int ret;
+
+	stream = kzalloc(sizeof(*stream), GFP_KERNEL);
+	if (!stream)
+		return ERR_PTR(-ENOMEM);
+	stream->camera = camera;
+	spin_lock_init(&stream->lock);
+	INIT_LIST_HEAD(&stream->pending);
+	INIT_WORK(&stream->work, g955n_csis1_capture_work);
+	q = &stream->queue;
+	q->type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+	q->io_modes = VB2_MMAP | VB2_READ;
+	q->drv_priv = stream;
+	q->buf_struct_size = sizeof(struct csis_video_buffer);
+	q->ops = &g955n_csis1_queue_ops;
+	q->mem_ops = &vb2_vmalloc_memops;
+	q->lock = &camera->lock;
+	q->timestamp_flags = V4L2_BUF_FLAG_TIMESTAMP_MONOTONIC;
+	q->dev = camera->v4l2.dev;
+	ret = vb2_queue_init(q);
+	if (ret) {
+		kfree(stream);
+		return ERR_PTR(ret);
+	}
+	stream->video.queue = q;
+	stream->video.release = g955n_csis1_stream_release;
+	stream->video.device_caps = V4L2_CAP_STREAMING;
+	return &stream->video;
+}
+#endif
 
 static int g955n_csis1_querycap(struct file *file, void *fh, struct v4l2_capability *cap)
 {
@@ -916,13 +1142,28 @@ static const struct v4l2_ioctl_ops g955n_csis1_video_ioctls = {
 	.vidioc_try_fmt_vid_cap = g955n_csis1_fmt,
 	.vidioc_s_fmt_vid_cap = g955n_csis1_fmt,
 	.vidioc_enum_framesizes = g955n_csis1_enum_framesizes,
+#ifdef G955N_CSIS1_STREAMING
+	.vidioc_reqbufs = vb2_ioctl_reqbufs,
+	.vidioc_querybuf = vb2_ioctl_querybuf,
+	.vidioc_qbuf = vb2_ioctl_qbuf,
+	.vidioc_dqbuf = vb2_ioctl_dqbuf,
+	.vidioc_streamon = vb2_ioctl_streamon,
+	.vidioc_streamoff = vb2_ioctl_streamoff,
+#endif
 };
 
 static const struct v4l2_file_operations g955n_csis1_video_fops = {
 	.owner = THIS_MODULE,
 	.open = v4l2_fh_open,
+#ifdef G955N_CSIS1_STREAMING
+	.release = vb2_fop_release,
+	.read = vb2_fop_read,
+	.poll = vb2_fop_poll,
+	.mmap = vb2_fop_mmap,
+#else
 	.release = v4l2_fh_release,
 	.read = g955n_csis1_video_read,
+#endif
 	.unlocked_ioctl = video_ioctl2,
 };
 
@@ -944,8 +1185,10 @@ static int g955n_csis1_video_bound(struct v4l2_async_notifier *notifier,
 	    format.format.code != MEDIA_BUS_FMT_SBGGR10_1X10)
 		return -EINVAL;
 	mutex_lock(&camera->lock);
+	mutex_lock(&camera->sensor_lock);
 	camera->sensor = sd;
 	camera->sensor_pad = pad;
+	mutex_unlock(&camera->sensor_lock);
 	mutex_unlock(&camera->lock);
 	return 0;
 }
@@ -956,16 +1199,22 @@ static int g955n_csis1_video_complete(struct v4l2_async_notifier *notifier)
 	struct video_device *vdev;
 	int ret;
 
+#ifdef G955N_CSIS1_STREAMING
+	vdev = g955n_csis1_alloc_video(camera);
+	if (IS_ERR(vdev))
+		return PTR_ERR(vdev);
+#else
 	vdev = video_device_alloc();
 	if (!vdev)
 		return -ENOMEM;
+	vdev->release = video_device_release;
+#endif
 	strscpy(vdev->name, "SM-G955N CSIS1", sizeof(vdev->name));
 	vdev->v4l2_dev = &camera->v4l2;
 	vdev->fops = &g955n_csis1_video_fops;
 	vdev->ioctl_ops = &g955n_csis1_video_ioctls;
-	vdev->release = video_device_release;
 	vdev->lock = &camera->lock;
-	vdev->device_caps = V4L2_CAP_VIDEO_CAPTURE | V4L2_CAP_READWRITE;
+	vdev->device_caps |= V4L2_CAP_VIDEO_CAPTURE | V4L2_CAP_READWRITE;
 	video_set_drvdata(vdev, camera);
 	mutex_lock(&camera->lock);
 	ret = video_register_device(vdev, VFL_TYPE_VIDEO, -1);
@@ -973,7 +1222,7 @@ static int g955n_csis1_video_complete(struct v4l2_async_notifier *notifier)
 		camera->video = vdev;
 	mutex_unlock(&camera->lock);
 	if (ret)
-		video_device_release(vdev);
+		vdev->release(vdev);
 	return ret;
 }
 
@@ -986,9 +1235,18 @@ static void g955n_csis1_video_unbind(struct v4l2_async_notifier *notifier,
 	mutex_lock(&camera->lock);
 	vdev = camera->video;
 	camera->video = NULL;
-	camera->sensor = NULL;
 	mutex_unlock(&camera->lock);
+#ifdef G955N_CSIS1_STREAMING
+	if (vdev)
+		vb2_video_unregister_device(vdev);
+#else
 	video_unregister_device(vdev);
+#endif
+	mutex_lock(&camera->lock);
+	mutex_lock(&camera->sensor_lock);
+	camera->sensor = NULL;
+	mutex_unlock(&camera->sensor_lock);
+	mutex_unlock(&camera->lock);
 }
 
 static const struct v4l2_async_notifier_operations g955n_csis1_video_notifier_ops = {
@@ -1002,6 +1260,7 @@ static void g955n_csis1_video_release(struct v4l2_device *v4l2)
 	struct csis_video *camera = container_of(v4l2, struct csis_video, v4l2);
 
 	mutex_destroy(&camera->lock);
+	mutex_destroy(&camera->sensor_lock);
 	kfree(camera);
 }
 
@@ -1027,6 +1286,7 @@ static int g955n_csis1_video_probe(struct platform_device *pdev)
 		return -ENOMEM;
 	}
 	mutex_init(&camera->lock);
+	mutex_init(&camera->sensor_lock);
 	camera->v4l2.release = g955n_csis1_video_release;
 	ret = v4l2_device_register(dev, &camera->v4l2);
 	if (ret) {

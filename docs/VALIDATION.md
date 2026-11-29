@@ -8315,3 +8315,31 @@ the tested BOOT installed.
 V4L2 exposes blocking single-frame reads. Video queue streaming,
 desktop preview, the four extra rows and the rear camera remain
 open.
+
+
+## 2026-11-29 — Live front-camera MMAP streaming
+
+Built videobuf2 and the CSIS1 module against the installed 6.18
+kernel with W=1. Also built the receiver without videobuf2 and
+without the media core. The media configuration selects the four
+videobuf2 modules. The deployed build kept BOOT byte-identical and
+backed up the working read-only receiver module. The first module
+revision failed probe because videobuf2 rejected its queue limit.
+Used the kernel default buffer limit for the verified revision.
+
+An unprivileged Ubuntu process queued four mmap buffers on video0,
+then dequeued and requeued 18 frames twice with STREAMOFF between
+runs. It checked the sequence, payload size and sample range and
+variation. Throughput was 8.7 to 9.0 frames per second. Both runs
+passed again after same-boot RTC-woken s2idle at 9.0 to 9.1 fps.
+Blocking V4L2 reads also passed after the streaming runs. CAM0
+returned to runtime suspended, with no CAM0 fault or kernel Oops
+in the scoped journal.
+
+Ubuntu GStreamer used v4l2src in mmap mode and converted 20
+BG10 frames with the packaged Bayer plugin to an in-memory sink.
+Extracted the plugin temporarily from the downloaded Noble package.
+No images were saved and no camera application preview was tested.
+GDM, Wi-Fi, USB device mode and the default bottom-speaker route
+were available. Removed the temporary module rollback timer.
+The active-image crop, higher-rate capture and rear camera are open.
