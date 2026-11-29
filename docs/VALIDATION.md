@@ -8387,3 +8387,33 @@ The same Ubuntu boot reported connected Wi-Fi, configured USB and
 the built-in bottom speaker and microphone as default PipeWire
 nodes. APT dependency checks passed. The upgrade simulation
 reported 45 upgrades and zero removals.
+
+
+## 2026-11-30 — Rear camera HSI2C1 boot trial
+
+Confirmed that the retained device tree contains HSI2C1 at 0x10990000
+with status disabled. Compared the trial DTB to that exact tree.
+The delta only enables HSI2C1 and adds the I2C child-cell definitions
+and 400 kHz bus frequency. The kernel and embedded initramfs match
+the preceding BOOT byte for byte. No sensor clients or second CAM0
+IOMMU consumer were added.
+
+The trial BOOT was written and read back through TWRP after taking
+fresh verified partition backups. After boot, the Mac saw the USB
+ACM device, which the unchanged initramfs creates after its model
+check. The Mac did not receive a serial login or diagnostic response,
+USB Ethernet did not come up, and the known Wi-Fi routes timed out.
+The controller registration remains unverified.
+
+Samsung's camera I2C clock path uses a PERIC1 Q-channel at offset
+0x3004, while the 6.18 camera I2C clock definition gates the IP
+clock at offset 0x202c. The 6.18 driver reads the I2C registers while
+probing, before any I2C client needs to be present. The difference
+needs live clock readback or an early trace to determine whether
+it explains the stalled boot.
+
+The nine-minute automatic recovery window elapsed without TWRP
+enumeration. The verified preceding raw BOOT and protected partition
+backups are retained. The trial fragment stays outside the
+deployment. TWRP access is required to collect the retained console
+and restore the preceding BOOT.
