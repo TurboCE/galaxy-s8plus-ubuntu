@@ -8417,3 +8417,35 @@ enumeration. The verified preceding raw BOOT and protected partition
 backups are retained. The trial fragment stays outside the
 deployment. TWRP access is required to collect the retained console
 and restore the preceding BOOT.
+
+
+## 2026-11-30 — Recover the rear-camera trial and identify the boot failure
+
+After physical TWRP entry, captured the preceding Linux 6.18
+`dmesg-ramoops-0` separately from Samsung recovery's last log.
+The retained record shows USB gadget creation, a readable UFS
+Ubuntu root, successful Panfrost EGL setup and a linear DMA-BUF.
+After the root mount, it records DECON joining its IOMMU group,
+then a DPU1 System MMU read page-table-walk fault at
+`0xcc0b0580` and a kernel panic. This address is inside the
+firmware framebuffer's direct IOVA range. The record supplies
+no evidence of an HSI2C1 probe failure. Whether the I2C change
+affected the timing of the display handoff is unresolved.
+
+The first restore attempt stopped before writing after seeing a
+protected-partition hash mismatch. Compared verified backups
+from the two TWRP entries. EFS and PARAM each differed by one
+4 KiB block, with the source of the changes undetermined.
+Made a fresh verified protected baseline, restored only the
+preceding raw BOOT, and matched the entire BOOT readback hash.
+All protected partition hashes, including EFS and PARAM, matched
+the fresh baseline after the restore.
+
+The restored kernel booted into an active GNOME Wayland session.
+USB networking and Wi-Fi worked. DECON and DPU1 were runtime
+active and the IOMMU group reported the original direct IOVA
+range. The scoped boot log contained no repeated DPU1 fault.
+The front camera passed two independent 18-frame V4L2 MMAP
+runs at 9.5 and 9.7 fps. The built-in bottom speaker remained
+the default audio node. Removed the rear-I2C trial recovery
+timer. Rear sensor capture remains unverified.

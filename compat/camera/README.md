@@ -229,10 +229,10 @@ ROM's limited regulator sequence cannot power the imaging path.
 Samsung routes the rear sensor through CSIS0 at 0x12ca0000. Its
 stock S5K2L2 modes use four data lanes, including the 2016×1512
 30 fps mode. The retained device tree has HSI2C1 disabled.
-A BOOT trial that enabled it at the stock 400 kHz did not
-restore remote access. The next clock check is whether the
-PERIC1 camera Q-channel is requested before the driver accesses
-the HSI2C registers.
+A BOOT trial that enabled it at the stock 400 kHz reached
+the Ubuntu root filesystem and then hit a DECON page-table-walk
+fault during display handoff. The previous BOOT has been restored.
+The trial did not establish whether HSI2C1 registered.
 
 Cross-check those board assignments against the Samsung
 `exynos8895-dream2lte_common.dtsi` and

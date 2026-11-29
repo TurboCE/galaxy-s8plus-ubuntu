@@ -3217,3 +3217,12 @@ repeated MMIO conflict in the recovery boot log. The build is opt-in via
   after a confirmed stop. All other DMA failures still stop capture.
 - Mapped the rear sensor's stock HSI2C, reset, companion and CSIS
   resources for the remaining rear camera work.
+
+
+## 2026-11-30 — Recover the rear-camera HSI2C1 boot trial
+
+- Recovered the retained 6.18 kernel log after physical TWRP
+  entry and identified the DECON System MMU panic.
+- Restored the verified full BOOT after refreshing protected
+  partition backups. Rechecked GNOME Wayland, USB, Wi-Fi and
+  front-camera capture on the restored boot.
