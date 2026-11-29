@@ -8343,3 +8343,47 @@ No images were saved and no camera application preview was tested.
 GDM, Wi-Fi, USB device mode and the default bottom-speaker route
 were available. Removed the temporary module rollback timer.
 The active-image crop, higher-rate capture and rear camera are open.
+
+
+## 2026-11-30 — Front Camera application on installed GNOME Wayland
+
+Installed the official Noble GStreamer plugins and a localized
+Front Camera desktop entry. Desktop-file validation and Gio
+application discovery passed. The launcher used the existing GNOME
+Wayland compositor and submitted live frames from the unprivileged
+V4L2 MMAP pipeline. In a locked session, buffer attach requests
+established protocol activity only. In an unlocked session, long
+runs could submit hundreds of buffers. Screen appearance and
+camera integration with generic GNOME applications were not observed.
+
+A 60-second test originally stopped after 567 attachments and an
+earlier short test also exited with EIO. The diagnostic captured
+DMA status 0x011011 with zero DMA error code and CSI status
+0x01100000. That pattern carries DMA abort done and the FIFO
+interrupt while VC0 DMA frame end is absent. Clearing stale status
+and checking for a fresh abort acknowledgement still reproduced
+the pattern after 392 attachments on a second long test. The next
+revision discards that incomplete frame only after DMA stop is
+confirmed and allows at most three consecutive retries. DMA
+buffer extent, IOMMU and timeout checks still apply.
+
+The deployed rear camera ROM identifies an S5K2L2. Compared the
+stock sensor and companion wiring against the disabled HSI2C1
+definition in the 6.18 SoC tree. The live frontend has no rear
+I2C adapter or rear V4L2 capture. Rear power-up, capture and
+autofocus remain open.
+
+Built the retained module with W=1 and rebooted with byte-identical
+BOOT and RECOVERY. On the modified driver, two 160-frame GStreamer
+conversion runs completed. Two 70-second GNOME Wayland runs
+submitted 711 and 706 buffers. Each logged one discarded incomplete
+frame and continued until the test stopped it. CAM0 returned to
+runtime suspended after each run. The scoped kernel journal showed
+no fatal capture, DMA-stop or IOMMU errors during these tests.
+Removed the temporary module rollback timer after verifying the
+installed module and partition hashes.
+
+The same Ubuntu boot reported connected Wi-Fi, configured USB and
+the built-in bottom speaker and microphone as default PipeWire
+nodes. APT dependency checks passed. The upgrade simulation
+reported 45 upgrades and zero removals.

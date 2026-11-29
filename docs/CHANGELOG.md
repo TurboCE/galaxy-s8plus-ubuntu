@@ -3204,3 +3204,16 @@ repeated MMIO conflict in the recovery boot log. The build is opt-in via
 
 - Use videobuf2 for queued BG10 frames while retaining blocking
   V4L2 reads. Verify stream restart and RTC-woken s2idle on the handset.
+
+
+## 2026-11-30 — Add a GNOME Wayland front-camera preview
+
+- Added a desktop launcher using the Ubuntu GStreamer V4L2 and Bayer
+  plugins and the standard Wayland sink. The launcher resolves the
+  camera's V4L2 name and saves no frames.
+- Log the pre-stop CSIS and DMA status, clear prior status before
+  starting DMA, and wait for a fresh abort acknowledgement before
+  touching the buffer. Retry the observed incomplete-frame signature
+  after a confirmed stop. All other DMA failures still stop capture.
+- Mapped the rear sensor's stock HSI2C, reset, companion and CSIS
+  resources for the remaining rear camera work.

@@ -197,9 +197,45 @@ when the queue stops or runs dry.
 Kernels built with the media core alone retain single-frame `read()`.
 The active-image crop and higher-rate streaming remain open.
 
+## Front-camera Wayland preview
+
+On Ubuntu 24.04, install `gstreamer1.0-tools`,
+`gstreamer1.0-plugins-base`, `gstreamer1.0-plugins-good` and
+`gstreamer1.0-plugins-bad` from Ubuntu's package archive. Install
+`g955n-camera-preview` into `/usr/local/bin/` and its desktop file
+into `/usr/local/share/applications/`. Open **Front Camera** from
+the logged-in GNOME Wayland session. The launcher finds the capture
+node by its V4L2 name so it works if another camera changes the
+device number. It debayers the raw frames for display and saves no
+photos or video.
+
 For camera power failures, enable the front module's root-only
 `trace_power` parameter and run the existing `sensor_registers` check.
 The trace records the supply, clock, reset and I²C steps and the
 power-down result. With the retained console DT fragment installed,
 include informational messages in the kernel console level during the
 test so the operation preceding a hang can be recovered after reset.
+
+## Rear camera bring-up
+
+The S5K2L2 ROM identification is verified. The stock Korean board
+tree puts the imaging sensor at 7-bit address 0x2d on HSI2C1
+(at 0x10990000, GPC2-0/1) and uses the MCLK0 function on
+GPK0-0 and an active-low reset on GPC0-4. The 73C3 companion
+shares the bus at 0x3d and has its own GPC1-1 reset, SPI1
+interface and MCLK2 pinmux. The normal Samsung power sequence
+uses separate companion, sensor, autofocus and OIS supplies. The
+ROM's limited regulator sequence cannot power the imaging path.
+Samsung routes the rear sensor through CSIS0 at 0x12ca0000. Its
+stock S5K2L2 modes use four data lanes, including the 2016×1512
+30 fps mode. The deployed SM-G955N device tree omits the rear
+HSI2C1 adapter. The 6.18 SoC tree has a disabled HSI2C1 definition
+with the stock pins, PERIC1 camera gate and interrupt 431.
+
+Cross-check those board assignments against the Samsung
+`exynos8895-dream2lte_common.dtsi` and
+`fimc-is-device-module-2l2.c` before enabling sensor power.
+Keep a single CAM0 IOMMU owner. Boot testing previously identified
+a kernel fault when two separate camera consumers claimed that
+System MMU. Rear sensor control, image capture and autofocus
+remain unverified.

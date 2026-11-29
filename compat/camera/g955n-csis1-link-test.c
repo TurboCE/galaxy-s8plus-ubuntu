@@ -121,7 +121,9 @@
 #define CSIS_DMA_ERROR_CODE	0x1418
 #define CSIS_DMA_ABORT_DONE	BIT(16)
 #define CSIS_DMA_VC0_END	BIT(8)
-#define CSIS_DMA_ERRORS		(GENMASK(23, 20) | BIT(12))
+#define CSIS_DMA_FIFO_EVENT	BIT(12)
+#define CSIS_DMA_ERRORS		(GENMASK(23, 20) | CSIS_DMA_FIFO_EVENT)
+#define CSIS_DMA_RETRY_LIMIT	3
 #define CSIS_DMA_PACK12		BIT(3)
 #define CSIS_DMA_ADDR_COUNT	8
 #define CSIS_WIDTH		1632
@@ -467,7 +469,7 @@ static int g955n_csis1_grab_frame(void __iomem *regs, struct csis_capture *reque
                                  struct device *dev, dma_addr_t iova, u8 *pixels,
                                  unsigned int stride, unsigned int frame_bytes)
 {
-	u32 events = 0, rx_source, status;
+	u32 events = 0, rx_source, dma_error, status;
 	unsigned int i;
 	int ret, stopped;
 
@@ -478,6 +480,9 @@ static int g955n_csis1_grab_frame(void __iomem *regs, struct csis_capture *reque
 	if (!request->frame)
 		pr_info(KBUILD_MODNAME ": first CSI frame source=%#08x before DMA enable\n", status);
 	writel(status, regs + CSIS_INTERRUPT_SOURCE);
+	/* Clear the prior stop's status while the channel is still disabled. */
+	writel(readl(regs + CSIS_DMA_INT_SOURCE), regs + CSIS_DMA_INT_SOURCE);
+	readl(regs + CSIS_DMA_INT_SOURCE);
 	writel(CSIS_DMA_UPDATE, regs + CSIS_DMA_BASE);
 	if (!request->frame)
 		pr_notice(KBUILD_MODNAME ": VC0 DMA armed with all eight slots mapped\n");
@@ -490,15 +495,19 @@ static int g955n_csis1_grab_frame(void __iomem *regs, struct csis_capture *reque
 		writel(status, regs + CSIS_DMA_INT_SOURCE);
 	}
 	rx_source = readl(regs + CSIS_INTERRUPT_SOURCE);
+	dma_error = readl(regs + CSIS_DMA_ERROR_CODE);
 	if (!request->frame)
 		pr_info(KBUILD_MODNAME ": VC0 DMA completed=%u events=%#08x rx=%#08x error=%#08x\n",
-			i, events, rx_source, readl(regs + CSIS_DMA_ERROR_CODE));
+			i, events, rx_source, dma_error);
 	if (!request->frame)
 		pr_info(KBUILD_MODNAME ": VC0 DMA active control=%#08x format=%#08x\n",
 			readl(regs + CSIS_DMA_BASE + CSIS_DMA_ACTIVE), readl(regs + CSIS_DMA0_ACT_FMT));
 
 	/* Block the next frame and wait for the DMA engine to acknowledge abort. */
 	writel(CSIS_DMA_DISABLE, regs + CSIS_DMA_BASE);
+	/* Only a new acknowledgement proves this abort completed. */
+	writel(CSIS_DMA_ABORT_DONE, regs + CSIS_DMA_INT_SOURCE);
+	readl(regs + CSIS_DMA_INT_SOURCE);
 	writel(BIT(0), regs + CSIS_DMA_CTRL);
 	stopped = readl_poll_timeout(regs + CSIS_DMA_INT_SOURCE, status,
 				     status & CSIS_DMA_ABORT_DONE, 1000, 120000);
@@ -552,8 +561,22 @@ static int g955n_csis1_grab_frame(void __iomem *regs, struct csis_capture *reque
 				ret = -EIO;
 		}
 	}
-	if ((events & CSIS_DMA_ERRORS) || (rx_source & CSIS_RX_ERRORS))
+	/*
+	 * A late abort event can accompany a FIFO interrupt with no FIFO
+	 * error latched. The channel is now stopped; discard this frame.
+	 */
+	if (request->frame && (events & CSIS_DMA_ERRORS) == CSIS_DMA_FIFO_EVENT &&
+	    (events & CSIS_DMA_ABORT_DONE) && !(events & CSIS_DMA_VC0_END) &&
+	    !dma_error && !(rx_source & CSIS_RX_ERRORS)) {
+		dma_sync_single_for_cpu(dev, iova, CSIS_BUFFER_BYTES, DMA_BIDIRECTIONAL);
+		return -EAGAIN;
+	}
+	if ((events & CSIS_DMA_ERRORS) || (rx_source & CSIS_RX_ERRORS)) {
+		pr_err_ratelimited(KBUILD_MODNAME
+			": VC0 frame error: DMA status=%#08x error=%#08x CSI status=%#08x\n",
+			events, dma_error, rx_source);
 		ret = -EIO;
+	}
 	return ret;
 }
 
@@ -573,7 +596,7 @@ static int g955n_csis1_capture(void __iomem *regs, struct csis_capture *request)
 	struct page *pages;
 	dma_addr_t iova;
 	u8 *pixels;
-	unsigned int i;
+	unsigned int i, retries = 0;
 	int ret, stopped;
 	bool streaming = false;
 
@@ -663,12 +686,19 @@ static int g955n_csis1_capture(void __iomem *regs, struct csis_capture *request)
 				request->stream(request, false);
 			return ret;
 		}
-		if (ret)
-			break;
-		if (request->pixels)
-			memcpy(request->pixels, pixels, frame_bytes);
-		if (!request->frame || !request->frame(request, pixels, frame_bytes))
-			break;
+		if (ret == -EAGAIN && retries < CSIS_DMA_RETRY_LIMIT) {
+			retries++;
+			pr_warn_ratelimited(KBUILD_MODNAME
+				": VC0 discarded an incomplete frame after DMA abort\n");
+		} else {
+			if (ret)
+				break;
+			retries = 0;
+			if (request->pixels)
+				memcpy(request->pixels, pixels, frame_bytes);
+			if (!request->frame || !request->frame(request, pixels, frame_bytes))
+				break;
+		}
 		memset(pixels, CSIS_DMA_SENTINEL, CSIS_BUFFER_BYTES);
 		dma_sync_single_for_device(dev, iova, CSIS_BUFFER_BYTES, DMA_BIDIRECTIONAL);
 		writel(readl(regs + CSIS_INTERRUPT_SOURCE), regs + CSIS_INTERRUPT_SOURCE);
