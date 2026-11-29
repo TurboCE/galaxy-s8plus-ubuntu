@@ -24,7 +24,8 @@
 #include <linux/regmap.h>
 #include <linux/sizes.h>
 
-#if IS_ENABLED(CONFIG_MEDIA_CONTROLLER) && IS_REACHABLE(CONFIG_VIDEO_DEV) && \
+#if !defined(G955N_CSIS_LINK_ONLY) && IS_ENABLED(CONFIG_MEDIA_CONTROLLER) && \
+	IS_REACHABLE(CONFIG_VIDEO_DEV) && \
 	IS_REACHABLE(CONFIG_V4L2_FWNODE)
 #define G955N_CSIS1_MEDIA
 #include <linux/uaccess.h>
@@ -46,6 +47,9 @@
 #define CAM_STATUS		0x4024
 #define CAM_PWR_MASK		GENMASK(3, 0)
 #define CAM_BUS_USER		0x0100
+#define CAM_CSIS0_ACLK		0x2058
+#define CAM_CSIS0_APB_ASYNCM	0x2028
+#define CAM_CSIS0_APB_ASYNCS	0x2108
 #define CAM_CSIS1_ACLK		0x2060
 #define CAM_CSIS1_APB_ASYNCM	0x202c
 #define CAM_CSIS1_APB_ASYNCS	0x210c
@@ -53,17 +57,21 @@
 #define CAM_DMA_ACLK		0x2078
 #define CAM_DMA_APB_ASYNCM	0x2038
 #define CAM_DMA_APB_ASYNCS	0x2118
+#define CAM_CSIS0_QCH		0x3018
 #define CAM_DMA_QCH		0x3028
 #define CAM_DMA_QE_QCH		0x3038
 #define CAM_GATE_MANUAL		BIT(20)
 #define CAM_GATE_AUTO		BIT(28)
 #define CAM_QCH_REQUESTED	(BIT(0) | BIT(1))
 #define CAM_SYSREG_RESET	0x12c21050
+#define CAM_CSIS0_RESET		BIT(0)
 #define CAM_CSIS1_RESET		BIT(2)
 #define CAM_CSIS3_RESET		BIT(3)
+#define CAM_CSIS0_ISOLATION	0x070c
 #define CAM_PHY_ISOLATION	0x0730
 #define CAM_PHY_BYPASS		BIT(0)
 
+#define CSIS0_BASE		0x12ca0000
 #define CSIS1_BASE		0x12cb0000
 #define CSIS1_SIZE		0x1420
 #define CSIS_VERSION		0x0000
@@ -81,15 +89,19 @@
 #define CSIS_DMA_STRIDE		0x0100
 #define CSIS_DMA_ACTIVE		0x0030
 #define CSIS_VC_COUNT		4
-#define CSIS_VER_SM_G955N	0x03070000
+#define CSIS0_VER_SM_G955N	0x05000000
+#define CSIS1_VER_SM_G955N	0x03070000
 #define CSIS_CMN_ENABLE		BIT(0)
 #define CSIS_CMN_LANES		GENMASK(9, 8)
+#define CSIS_CMN_DESKEW		BIT(12)
 #define CSIS_CMN_UPDATE		GENMASK(19, 16)
 #define CSIS_CMN_INTERLEAVE	GENMASK(11, 10)
+#define CSIS_INTERLEAVE_VC_DT	3
 #define CSIS_CMN_PHY_SELECT	BIT(21)
 #define CSIS_PHY_SETTLE		GENMASK(31, 24)
 #define CSIS_PHY_CLK_SETTLE	GENMASK(23, 16)
 #define CSIS_PHY_LANES		GENMASK(4, 1)
+#define CSIS_PHY_BYTE_CLOCK	BIT(7)
 #define CSIS_PHY_CLOCK		BIT(0)
 #define CSIS_ISP_PIXEL_MODE	GENMASK(13, 12)
 #define CSIS_ISP_PARALLEL	BIT(11)
@@ -134,6 +146,9 @@
 #define CSIS_BUFFER_BYTES	SZ_4M
 #define CSIS_DMA_SENTINEL	0xa5
 
+static bool rear_link;
+module_param(rear_link, bool, 0400);
+MODULE_PARM_DESC(rear_link, "Observe rear CSIS0 packets with DMA disabled");
 static bool clock_status;
 module_param(clock_status, bool, 0400);
 MODULE_PARM_DESC(clock_status, "Read the three CSIS1 gates with the camera bus enabled");
@@ -255,7 +270,7 @@ static int g955n_csis1_read_selected_clock(void)
 	return 0;
 }
 
-static int g955n_csis1_test(struct regmap *pmu, struct csis_capture *request);
+static int g955n_csis1_test(struct regmap *pmu, struct csis_capture *request, bool rear);
 
 static int g955n_csis1_dma_common(struct regmap *pmu, struct csis_capture *request)
 {
@@ -324,7 +339,7 @@ static int g955n_csis1_dma_common(struct regmap *pmu, struct csis_capture *reque
 	if (!ret)
 		pr_info(KBUILD_MODNAME ": stock CSISx4 DMA common settings read back\n");
 	if (!ret && request)
-		ret = g955n_csis1_test(pmu, request);
+		ret = g955n_csis1_test(pmu, request, false);
 	if (capture_unsafe)
 		goto unmap;
 
@@ -357,22 +372,64 @@ static const struct csis_phy_register csis1_phy[] = {
 	{ 0x0720, 0xc000002c }, { 0x0724, 0x0000c000 },
 };
 
+/* Samsung CSIS v5 M4S4 settings for the four-lane rear receiver. */
+static const struct csis_phy_register csis0_phy[] = {
+	{ 0x0708, 0x000001f4 }, { 0x070c, 0x00000800 },
+	{ 0x0710, 0x10001249 }, { 0x0714, 0x00500002 },
+	{ 0x0718, 0x9e002e01 }, { 0x071c, 0x00000046 },
+	{ 0x0720, 0xc000002c },
+	{ 0x0748, 0x00003fea }, { 0x074c, 0x000c0000 },
+	{ 0x0750, 0x00000140 },
+};
+
+struct csis_link_profile {
+	const struct csis_phy_register *phy;
+	size_t num_phy;
+	u32 version;
+	u16 width;
+	u16 height;
+	u8 hs_settle;
+	u8 lanes;
+	u8 interleave;
+	u32 phy_flags;
+	u32 common_flags;
+};
+
+static const struct csis_link_profile front_link = {
+	.phy = csis1_phy, .num_phy = ARRAY_SIZE(csis1_phy),
+	.version = CSIS1_VER_SM_G955N,
+	.width = CSIS_WIDTH, .height = CSIS_HEIGHT, .hs_settle = 7, .lanes = 2,
+};
+
+static const struct csis_link_profile back_link = {
+	.phy = csis0_phy, .num_phy = ARRAY_SIZE(csis0_phy),
+	.version = CSIS0_VER_SM_G955N,
+	.width = 2016, .height = 1512, .hs_settle = 11, .lanes = 4,
+	.interleave = CSIS_INTERLEAVE_VC_DT,
+	.phy_flags = CSIS_PHY_BYTE_CLOCK, .common_flags = CSIS_CMN_DESKEW,
+};
+
 struct csis_snapshot {
 	u32 common;
 	u32 phy_common;
 	u32 isp_config;
 	u32 resolution;
 	u32 dma[CSIS_VC_COUNT];
-	u32 phy[ARRAY_SIZE(csis1_phy)];
+	u32 phy[ARRAY_SIZE(csis0_phy)];
 };
 
-static int g955n_csis1_arm(void __iomem *regs, struct csis_snapshot *saved)
+static int g955n_csis1_arm(void __iomem *regs, struct csis_snapshot *saved,
+			  const struct csis_link_profile *link)
 {
 	u32 value;
 	unsigned int vc, i;
 
-	if (readl(regs + CSIS_VERSION) != CSIS_VER_SM_G955N)
+	value = readl(regs + CSIS_VERSION);
+	if (value != link->version) {
+		pr_err(KBUILD_MODNAME ": CSIS%u unexpected version %#010x\n",
+		       link == &back_link ? 0 : 1, value);
 		return -ENODEV;
+	}
 	saved->common = readl(regs + CSIS_COMMON);
 	if ((saved->common & CSIS_CMN_ENABLE) ||
 	    readl(regs + CSIS_INTERRUPT_MASK) || readl(regs + CSIS_INTERRUPT_MASK1) ||
@@ -398,22 +455,25 @@ static int g955n_csis1_arm(void __iomem *regs, struct csis_snapshot *saved)
 		if (!(readl(regs + CSIS_DMA_BASE + vc * CSIS_DMA_STRIDE) & CSIS_DMA_DISABLE))
 			goto restore_dma;
 
-	for (i = 0; i < ARRAY_SIZE(csis1_phy); i++) {
-		saved->phy[i] = readl(regs + csis1_phy[i].offset);
-		writel(csis1_phy[i].value, regs + csis1_phy[i].offset);
+	for (i = 0; i < link->num_phy; i++) {
+		saved->phy[i] = readl(regs + link->phy[i].offset);
+		writel(link->phy[i].value, regs + link->phy[i].offset);
 	}
 	value = saved->phy_common & ~(CSIS_PHY_SETTLE | CSIS_PHY_CLK_SETTLE |
 				      CSIS_PHY_LANES | CSIS_PHY_CLOCK);
-	value |= FIELD_PREP(CSIS_PHY_SETTLE, 7) | FIELD_PREP(CSIS_PHY_CLK_SETTLE, 1) |
-		 FIELD_PREP(CSIS_PHY_LANES, 3) | CSIS_PHY_CLOCK;
+	value |= FIELD_PREP(CSIS_PHY_SETTLE, link->hs_settle) | FIELD_PREP(CSIS_PHY_CLK_SETTLE, 1) |
+		 FIELD_PREP(CSIS_PHY_LANES, BIT(link->lanes) - 1) | CSIS_PHY_CLOCK |
+		 link->phy_flags;
 	writel(value, regs + CSIS_PHY_COMMON);
 	value = saved->isp_config & ~(CSIS_ISP_FORMAT | CSIS_ISP_PIXEL_MODE |
 				      CSIS_ISP_PARALLEL | CSIS_ISP_VC);
 	value |= FIELD_PREP(CSIS_ISP_FORMAT, CSIS_RAW10) | FIELD_PREP(CSIS_ISP_PIXEL_MODE, 1);
 	writel(value, regs + CSIS_ISP_CONFIG);
-	writel((CSIS_HEIGHT << 16) | CSIS_WIDTH, regs + CSIS_ISP_RESOLUTION);
+	writel((link->height << 16) | link->width, regs + CSIS_ISP_RESOLUTION);
 	value = saved->common & ~(CSIS_CMN_LANES | CSIS_CMN_INTERLEAVE | CSIS_CMN_PHY_SELECT);
-	value |= FIELD_PREP(CSIS_CMN_LANES, 1) | FIELD_PREP(CSIS_CMN_UPDATE, 0xf);
+	value |= FIELD_PREP(CSIS_CMN_LANES, link->lanes - 1) |
+		 FIELD_PREP(CSIS_CMN_UPDATE, 0xf) |
+		 FIELD_PREP(CSIS_CMN_INTERLEAVE, link->interleave) | link->common_flags;
 	writel(value | CSIS_CMN_ENABLE, regs + CSIS_COMMON);
 	return 0;
 
@@ -423,14 +483,15 @@ restore_dma:
 	return -EIO;
 }
 
-static void g955n_csis1_disarm(void __iomem *regs, const struct csis_snapshot *saved)
+static void g955n_csis1_disarm(void __iomem *regs, const struct csis_snapshot *saved,
+			       const struct csis_link_profile *link)
 {
 	unsigned int i;
 
 	writel(saved->common, regs + CSIS_COMMON);
 	writel(saved->phy_common, regs + CSIS_PHY_COMMON);
-	for (i = 0; i < ARRAY_SIZE(csis1_phy); i++)
-		writel(saved->phy[i], regs + csis1_phy[i].offset);
+	for (i = 0; i < link->num_phy; i++)
+		writel(saved->phy[i], regs + link->phy[i].offset);
 	writel(saved->isp_config, regs + CSIS_ISP_CONFIG);
 	writel(saved->resolution, regs + CSIS_ISP_RESOLUTION);
 	for (i = 0; i < CSIS_VC_COUNT; i++)
@@ -439,13 +500,18 @@ static void g955n_csis1_disarm(void __iomem *regs, const struct csis_snapshot *s
 	writel(readl(regs + CSIS_INTERRUPT_SOURCE1), regs + CSIS_INTERRUPT_SOURCE1);
 }
 
-static int g955n_csis1_observe(void __iomem *regs)
+static int g955n_csis1_observe(void __iomem *regs, bool rear)
 {
 	u32 before = readl(regs + CSIS_FRAME_COUNTER), after = before, events = 0;
-	unsigned int i, vc;
+	u32 first_phy = readl(regs + CSIS_PHY_STATUS), phy_and = first_phy, phy_or = first_phy;
+	u32 secondary = 0;
+	unsigned int i, vc, polls = rear ? 500 : 180;
 
-	pr_info("g955n-csis1-link-test: armed with all virtual-channel DMA disabled\n");
-	for (i = 0; i < 180; i++) {
+	if (rear)
+		pr_info("g955n-csis-link-test: CSIS0 armed with all virtual-channel DMA disabled\n");
+	else
+		pr_info("g955n-csis1-link-test: armed with all virtual-channel DMA disabled\n");
+	for (i = 0; i < polls; i++) {
 		msleep(10);
 		for (vc = 0; vc < CSIS_VC_COUNT; vc++)
 			if (readl(regs + CSIS_DMA_BASE + vc * CSIS_DMA_STRIDE +
@@ -453,16 +519,26 @@ static int g955n_csis1_observe(void __iomem *regs)
 				return -EIO;
 		after = readl(regs + CSIS_FRAME_COUNTER);
 		events |= readl(regs + CSIS_INTERRUPT_SOURCE);
+		if (rear) {
+			u32 phy = readl(regs + CSIS_PHY_STATUS);
+
+			phy_and &= phy;
+			phy_or |= phy;
+			secondary |= readl(regs + CSIS_INTERRUPT_SOURCE1);
+		}
 		if (after - before >= 2 && (events & (CSIS_VC0_START | CSIS_VC0_END)) ==
 					  (CSIS_VC0_START | CSIS_VC0_END))
 			break;
 	}
-	pr_info("g955n-csis1-link-test: frames=%u start=%u end=%u errors=%08x phy=%08x\n",
-		after - before, !!(events & CSIS_VC0_START), !!(events & CSIS_VC0_END),
+	pr_info("g955n-csis-link-test: CSIS%u frames=%u start=%u end=%u errors=%08x phy=%08x\n",
+		rear ? 0 : 1, after - before, !!(events & CSIS_VC0_START), !!(events & CSIS_VC0_END),
 		(u32)(events & CSIS_RX_ERRORS), readl(regs + CSIS_PHY_STATUS));
+	if (rear)
+		pr_info("g955n-csis-link-test: CSIS0 phy-first=%08x phy-and=%08x phy-or=%08x irq1=%08x\n",
+			first_phy, phy_and, phy_or, secondary);
 	if (events & CSIS_RX_ERRORS)
 		return -EIO;
-	return i == 180 ? -ETIMEDOUT : 0;
+	return i == polls ? -ETIMEDOUT : 0;
 }
 
 static int g955n_csis1_grab_frame(void __iomem *regs, struct csis_capture *request,
@@ -726,11 +802,18 @@ put:
 	return ret;
 }
 
-static int g955n_csis1_test(struct regmap *pmu, struct csis_capture *request)
+static int g955n_csis1_test(struct regmap *pmu, struct csis_capture *request, bool rear)
 {
-	static const u32 clocks[] = {
+	static const u32 front_clocks[] = {
 		CAM_CSIS1_ACLK, CAM_CSIS1_APB_ASYNCM, CAM_CSIS1_APB_ASYNCS,
 	};
+	static const u32 rear_clocks[] = {
+		CAM_CSIS0_ACLK, CAM_CSIS0_APB_ASYNCM, CAM_CSIS0_APB_ASYNCS,
+	};
+	const struct csis_link_profile *link = rear ? &back_link : &front_link;
+	unsigned int gate = rear ? CAM_CSIS0_ISOLATION : CAM_PHY_ISOLATION;
+	u32 rst = rear ? CAM_CSIS0_RESET : CAM_CSIS1_RESET;
+	resource_size_t base = rear ? CSIS0_BASE : CSIS1_BASE;
 	struct csis_snapshot saved;
 	void __iomem *regs, *reset;
 	unsigned int bus, isolation, reset_state;
@@ -741,46 +824,56 @@ static int g955n_csis1_test(struct regmap *pmu, struct csis_capture *request)
 		return ret;
 	if (!(bus & BIT(4)))
 		return -EACCES;
-	ret = g955n_csis1_check_clocks(clocks, ARRAY_SIZE(clocks));
+	ret = rear ? g955n_csis1_check_clocks(rear_clocks, ARRAY_SIZE(rear_clocks)) :
+		g955n_csis1_check_clocks(front_clocks, ARRAY_SIZE(front_clocks));
 	if (ret)
 		return ret;
 
+	if (rear) {
+		u32 qch;
+
+		ret = g955n_csis1_read_register(CAM_CMU_BASE + CAM_CSIS0_QCH, &qch);
+		if (ret)
+			return ret;
+		pr_info(KBUILD_MODNAME ": CSIS0 Q-channel %#010x\n", qch);
+	}
+
 	ret = -EBUSY;
-	if (!request_mem_region(CSIS1_BASE, CSIS1_SIZE, "g955n-csis1-link-test"))
+	if (!request_mem_region(base, CSIS1_SIZE, "g955n-csis1-link-test"))
 		return ret;
 	if (!request_mem_region(CAM_SYSREG_RESET, 4, "g955n-csis1-link-test"))
 		goto release_csis;
-	regs = ioremap(CSIS1_BASE, CSIS1_SIZE);
+	regs = ioremap(base, CSIS1_SIZE);
 	reset = ioremap(CAM_SYSREG_RESET, 4);
 	ret = -ENOMEM;
 	if (!regs || !reset)
 		goto unmap_test;
 
-	ret = regmap_read(pmu, CAM_PHY_ISOLATION, &isolation);
+	ret = regmap_read(pmu, gate, &isolation);
 	if (ret)
 		goto unmap_test;
 	reset_state = readl(reset);
 	ret = -EBUSY;
-	if ((reset_state & CAM_CSIS3_RESET) && (isolation & CAM_PHY_BYPASS))
+	if (!rear && (reset_state & CAM_CSIS3_RESET) && (isolation & CAM_PHY_BYPASS))
 		goto unmap_test;
-	ret = regmap_update_bits(pmu, CAM_PHY_ISOLATION, CAM_PHY_BYPASS, CAM_PHY_BYPASS);
+	ret = regmap_update_bits(pmu, gate, CAM_PHY_BYPASS, CAM_PHY_BYPASS);
 	if (ret)
 		goto unmap_test;
-	writel(reset_state & ~CAM_CSIS1_RESET, reset);
+	writel(reset_state & ~rst, reset);
 	udelay(10);
-	writel(reset_state | CAM_CSIS1_RESET, reset);
-	ret = g955n_csis1_arm(regs, &saved);
+	writel(reset_state | rst, reset);
+	ret = g955n_csis1_arm(regs, &saved, link);
 	if (!ret) {
-		ret = request ? g955n_csis1_capture(regs, request) : g955n_csis1_observe(regs);
+		ret = request ? g955n_csis1_capture(regs, request) : g955n_csis1_observe(regs, rear);
 		if (capture_unsafe) {
-			writel(readl(reset) & ~CAM_CSIS1_RESET, reset);
+			writel(readl(reset) & ~rst, reset);
 			readl(reset);
 			goto unmap_test;
 		}
-		g955n_csis1_disarm(regs, &saved);
+		g955n_csis1_disarm(regs, &saved, link);
 	}
-	writel((readl(reset) & ~CAM_CSIS1_RESET) | (reset_state & CAM_CSIS1_RESET), reset);
-	if (regmap_update_bits(pmu, CAM_PHY_ISOLATION, CAM_PHY_BYPASS, isolation) && !ret)
+	writel((readl(reset) & ~rst) | (reset_state & rst), reset);
+	if (regmap_update_bits(pmu, gate, CAM_PHY_BYPASS, isolation) && !ret)
 		ret = -EIO;
 	if (!ret)
 		pr_info("g955n-csis1-link-test: receiver and shared PHY state restored\n");
@@ -792,7 +885,7 @@ unmap_test:
 		iounmap(regs);
 	release_mem_region(CAM_SYSREG_RESET, 4);
 release_csis:
-	release_mem_region(CSIS1_BASE, CSIS1_SIZE);
+	release_mem_region(base, CSIS1_SIZE);
 	return ret;
 }
 
@@ -845,7 +938,7 @@ static int g955n_csis1_run(struct csis_capture *request)
 		else if (dma_common_status || dma_common_setup || request)
 			ret = g955n_csis1_dma_common(pmu, request);
 		else
-			ret = g955n_csis1_test(pmu, NULL);
+			ret = g955n_csis1_test(pmu, NULL, rear_link);
 		/* A failed stop requires reboot. Do not unload or release the buffer. */
 		if (capture_unsafe)
 			return ret;
@@ -1368,7 +1461,8 @@ static struct platform_driver g955n_csis1_video_driver = {
 static int __init g955n_csis1_link_test(void)
 {
 	struct csis_capture request = { .pack12 = raw10_pack12 };
-	int modes = clock_status + dma_common_status + dma_common_setup + capture + !!clock_register;
+	int modes = clock_status + dma_common_status + dma_common_setup + capture + rear_link +
+		    !!clock_register;
 	int ret;
 
 #ifdef G955N_CSIS1_MEDIA
@@ -1379,6 +1473,8 @@ static int __init g955n_csis1_link_test(void)
 	}
 #endif
 	if (modes > 1 || (clock_register && !g955n_csis1_has_clock_register(clock_register)))
+		return -EINVAL;
+	if (rear_link && !of_property_read_bool(of_chosen, "samsung,g955n-rear-link-probe"))
 		return -EINVAL;
 	ret = g955n_csis1_run(capture ? &request : NULL);
 	/* Release the one-shot module after a stopped trial. */

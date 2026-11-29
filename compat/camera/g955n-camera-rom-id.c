@@ -4,15 +4,31 @@
  * Header locations and module signatures follow Samsung's FIMC-IS source.
  */
 #include <linux/cleanup.h>
+#include <linux/crc32.h>
 #include <linux/delay.h>
 #include <linux/i2c.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/of.h>
 #include <linux/regulator/consumer.h>
+#include <linux/slab.h>
 #include <linux/spi/spi.h>
+#include <linux/unaligned.h>
 
 #define CAMERA_HEADER_LENGTH 5
+#define DREAM2_FROM_HEADER_CRC_LENGTH 0x170
+#define DREAM2_FROM_HEADER_CRC_OFFSET 0x0ffc
+#define DREAM2_FROM_COMPANION_LY_BOUNDS 0x00e0
+#define DREAM2_FROM_COMPANION_LY_CRC 0x21efc
+#define DREAM2_FROM_COMPANION_FW_MAX (110 * 1024)
+#define DREAM2_FROM_CRC_CHUNK 256
+/* Preserve the populated controller's verified five-byte PIO reads. */
+#define DREAM2_FROM_ROM_READ_MAX CAMERA_HEADER_LENGTH
+
+static bool companion_rom_check;
+module_param(companion_rom_check, bool, 0400);
+MODULE_PARM_DESC(companion_rom_check, "Check the C3 firmware CRC in the rear module ROM");
+
 
 struct g955n_camera_rom {
 	struct regulator *supply;
@@ -57,12 +73,87 @@ static int g955n_front_read(struct device *dev, u8 *header)
 	return ret == ARRAY_SIZE(msgs) ? 0 : -EIO;
 }
 
+static int g955n_rear_rom_read(struct device *dev, u32 offset, u8 *data, size_t len)
+{
+	while (len) {
+		const u8 command[] = { 0x03, offset >> 16, offset >> 8, offset };
+		size_t count = min_t(size_t, len, DREAM2_FROM_ROM_READ_MAX);
+		int ret;
+
+		ret = spi_write_then_read(to_spi_device(dev), command, sizeof(command), data, count);
+		if (ret)
+			return ret;
+
+		offset += count;
+		data += count;
+		len -= count;
+	}
+	return 0;
+}
+
 static int g955n_rear_read(struct device *dev, u8 *header)
 {
-	const u8 read_header[] = { 0x03, 0x00, 0x00, 0x40 };
+	return g955n_rear_rom_read(dev, 0x40, header, CAMERA_HEADER_LENGTH);
+}
 
-	return spi_write_then_read(to_spi_device(dev), read_header, sizeof(read_header),
-				   header, CAMERA_HEADER_LENGTH);
+/* Dream2's v001 FROM layout for the confirmed S5K2L2 and S5K3H1 pairing. */
+static int g955n_check_companion_rom(struct device *dev)
+{
+	struct g955n_camera_rom *rom = dev_get_drvdata(dev);
+	u8 data[DREAM2_FROM_HEADER_CRC_LENGTH], stored_crc[4];
+	u32 start, end, offset, crc;
+	int ret, shutdown;
+
+	guard(mutex)(&rom->lock);
+	ret = regulator_enable(rom->supply);
+	if (ret)
+		return ret;
+	usleep_range(2000, 3000);
+	ret = g955n_rear_rom_read(dev, 0, data, sizeof(data));
+	if (ret)
+		goto off;
+	ret = g955n_rear_rom_read(dev, DREAM2_FROM_HEADER_CRC_OFFSET, stored_crc, sizeof(stored_crc));
+	if (ret)
+		goto off;
+	ret = -EBADMSG;
+	if ((crc32_le(~0U, data, sizeof(data)) ^ ~0U) != get_unaligned_le32(stored_crc))
+		goto off;
+
+	start = get_unaligned_le32(data + DREAM2_FROM_COMPANION_LY_BOUNDS);
+	end = get_unaligned_le32(data + DREAM2_FROM_COMPANION_LY_BOUNDS + 4);
+	ret = -ENODEV;
+	if (strcmp(g955n_camera_model(data + 0x40, false), "S5K2L2"))
+		goto off;
+	ret = -ERANGE;
+	if (start <= DREAM2_FROM_HEADER_CRC_OFFSET || end < start ||
+	    end >= DREAM2_FROM_COMPANION_LY_CRC || end - start >= DREAM2_FROM_COMPANION_FW_MAX)
+		goto off;
+
+	crc = ~0U;
+	for (offset = start; offset <= end;) {
+		size_t length = min_t(size_t, end - offset + 1, DREAM2_FROM_CRC_CHUNK);
+
+		ret = g955n_rear_rom_read(dev, offset, data, length);
+		if (ret)
+			goto off;
+		crc = crc32_le(crc, data, length);
+		offset += length;
+	}
+	ret = g955n_rear_rom_read(dev, DREAM2_FROM_COMPANION_LY_CRC, stored_crc, sizeof(stored_crc));
+	if (ret)
+		goto off;
+	ret = -EBADMSG;
+	if ((crc ^ ~0U) != get_unaligned_le32(stored_crc))
+		goto off;
+
+	dev_info(dev, "C3 LY firmware ROM CRC valid, %u bytes at %#08x\n",
+		 end - start + 1, start);
+	ret = 0;
+off:
+	shutdown = regulator_disable(rom->supply);
+	if (shutdown)
+		dev_err(dev, "cannot disable camera ROM supply: %d\n", shutdown);
+	return ret ?: shutdown;
 }
 
 static ssize_t sensor_model_show(struct device *dev, struct device_attribute *attr,
@@ -130,9 +221,19 @@ static int g955n_camera_front_probe(struct i2c_client *client)
 
 static int g955n_camera_rear_probe(struct spi_device *spi)
 {
+	int ret;
+
 	if (spi->max_speed_hz > 1000000 || (spi->mode & (SPI_CPOL | SPI_CPHA)))
 		return -EINVAL;
-	return g955n_camera_rom_probe(&spi->dev, g955n_rear_read);
+	ret = g955n_camera_rom_probe(&spi->dev, g955n_rear_read);
+	if (ret)
+		return ret;
+	if (companion_rom_check) {
+		ret = g955n_check_companion_rom(&spi->dev);
+		if (ret)
+			dev_warn(&spi->dev, "C3 firmware ROM check failed: %d\n", ret);
+	}
+	return 0;
 }
 
 static const struct of_device_id g955n_camera_front_ids[] = {

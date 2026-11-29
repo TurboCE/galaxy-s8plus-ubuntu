@@ -269,10 +269,29 @@ fragment. The wider FIFO setting timed out on the first
 1,186-byte setfile burst. CSIS0 reception and DMA are outside
 this sensor-only check.
 
+The separate CSIS0 link trial uses
+`g955n-csis1-link-test` built with `KCFLAGS=-DG955N_CSIS_LINK_ONLY`.
+Add `samsung,g955n-rear-link-probe` under the trial DT's
+`/chosen` and boot with `g955n.rear_camera_link=1` in addition
+to the read-only stream trial flags. The initramfs waits for
+CSIS0 to arm before it starts the sensor. The receiver trial
+disables all VC DMA, observes VC0 frame boundaries and restores
+its saved registers before recovery. The link uses Samsung's
+VC-and-data-type interleave mode and records the PHY stop-state
+bits throughout the test.
+
+Add `g955n.rear_camera_companion=1` to read the 73C3 ID and stream
+control before starting the sensor. Include `g955n-camera-rom-id` and `spi-s3c64xx` if the controller
+is modular, then add `g955n.rear_camera_companion_rom=1` to check the Dream2
+rear ROM header and the C3 firmware CRC for the S5K3H1 pairing.
+The ROM check runs after the sensor rails shut down. It reads
+the flash through SPI0 and reports the validated range.
+
 Cross-check those board assignments against the Samsung
 `exynos8895-dream2lte_common.dtsi` and
 `fimc-is-device-module-2l2.c` before enabling sensor power.
 Keep a single CAM0 IOMMU owner. Boot testing previously identified
 a kernel fault when two separate camera consumers claimed that
-System MMU. Rear sensor control, image capture and autofocus
-remain unverified.
+System MMU. Rear sensor identification and frame generation
+have passed. CSIS0 reception, image capture and autofocus
+remain open.

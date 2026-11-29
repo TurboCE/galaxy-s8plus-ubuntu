@@ -13,6 +13,10 @@
 static bool stream_probe;
 module_param(stream_probe, bool, 0400);
 MODULE_PARM_DESC(stream_probe, "Test the stock 2016x1512 frame counter after ID");
+static bool companion_readback;
+module_param(companion_readback, bool, 0400);
+MODULE_PARM_DESC(companion_readback, "Read the rear 73C3 ID and stream status");
+
 
 #ifdef G955N_S5K2L2_SETFILE
 struct g955n_s5k2l2_write {
@@ -240,6 +244,49 @@ static int g955n_rear_get_resources(struct device *dev, struct rear_probe *rear)
 	return 0;
 }
 
+static int g955n_rear_companion_read(struct i2c_client *client, u16 reg, u16 *value)
+{
+	u8 address[] = { reg >> 8, reg };
+	u8 data[2];
+	struct i2c_msg messages[] = {
+		{ .addr = client->addr, .len = sizeof(address), .buf = address },
+		{ .addr = client->addr, .flags = I2C_M_RD, .len = sizeof(data), .buf = data },
+	};
+	int ret;
+
+	ret = i2c_transfer(client->adapter, messages, ARRAY_SIZE(messages));
+	if (ret != ARRAY_SIZE(messages))
+		return ret < 0 ? ret : -EIO;
+	*value = (data[0] << 8) | data[1];
+	return 0;
+}
+
+/* The stock preprocessor driver reads these registers over control I²C. */
+static int g955n_rear_companion_status(struct i2c_client *sensor)
+{
+	struct i2c_client *companion;
+	u16 id, stream;
+	int ret;
+
+	companion = i2c_new_dummy_device(sensor->adapter, 0x3d);
+	if (IS_ERR(companion))
+		return PTR_ERR(companion);
+
+	ret = g955n_rear_companion_read(companion, 0x0000, &id);
+	if (!ret) {
+		dev_info(&sensor->dev, "rear companion ID=%04x\n", id);
+		if (id != 0x73c3)
+			ret = -ENODEV;
+	}
+	if (!ret) {
+		ret = g955n_rear_companion_read(companion, 0x6800, &stream);
+		if (!ret)
+			dev_info(&sensor->dev, "rear companion stream control=%04x\n", stream);
+	}
+	i2c_unregister_device(companion);
+	return ret;
+}
+
 static int g955n_s5k2l2_probe(struct i2c_client *client)
 {
 	struct device *dev = &client->dev;
@@ -299,6 +346,13 @@ static int g955n_s5k2l2_probe(struct i2c_client *client)
 		dev_info(dev, "rear camera sensor ID=%02x%02x revision=%02x\n",
 			 id[0], id[1], id[2]);
 		ret = id[0] == 0x20 && id[1] == 0xc2 ? 0 : -ENODEV;
+		if (!ret && companion_readback) {
+			int status = g955n_rear_companion_status(client);
+
+			if (status)
+				dev_warn(dev, "rear companion readback failed: %d\n", status);
+		}
+
 #ifdef G955N_S5K2L2_SETFILE
 		if (!ret && stream_probe) {
 			ret = id[2] == 0xa3 ? g955n_rear_test_stream(client) : -ENODEV;

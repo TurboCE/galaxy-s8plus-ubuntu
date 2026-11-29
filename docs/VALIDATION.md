@@ -8555,3 +8555,39 @@ to TWRP automatically and the entire original desktop BOOT
 matched its hash after restoration. This proves that the sensor
 generates frames; reception on CSIS0, DMA payload, V4L2 capture
 and autofocus remain unverified.
+
+
+## 2026-11-30 — Rear CSI link and 73C3 status
+
+Used the verified 16-byte HSI2C kernel and the same rear setfile
+with the desktop DECON handoff disabled. The CSIS0 probe armed
+after identifying receiver version 0x05000000. With a 133.25 MHz
+CAM clock and Samsung's four-lane settings, it held all four VC
+DMA channels inactive and restored the previous 33.3125 MHz CAM
+rate on exit. The initial attempt rejected the v5 receiver
+because the older guard selected the front receiver version.
+
+The sensor reported eight frame-counter changes at 2016×1512
+and returned to standby. Selecting Samsung's VC-and-data-type
+interleave mode did not produce any frame-start or frame-end
+events at CSIS0. The PHY status stayed at 0x000000f1 across
+the poll window. All observed stop-state bits therefore remained
+asserted while the sensor was streaming. The C3 companion
+responded over I²C at 0x3d with ID 0x73c3 and its stream control
+read 0x0000. This is consistent with Samsung's separate
+companion firmware and stream-enable stages still being needed.
+
+The first ROM trial lacked the modular SPI controller. Including
+spi-s3c64xx bound the ROM driver at SPI0 chip select zero.
+The initial large reads then timed out in PIO with 53- and
+63-byte requests. The follow-up split ROM reads into the same
+five-byte units that already passed module identification.
+
+The arm64 builds passed with W=1 for both the headless receiver
+and the existing V4L2/VB2 configuration. Automatic TWRP return
+and exact desktop BOOT readback passed after the isolated trials.
+In between, the restored desktop re-registered the front camera
+and completed two 18-frame V4L2 captures. After the final
+bulk-read trial the desktop BOOT hash matched, but networking
+and the USB console did not respond on that restart. The
+five-byte ROM trial is built and still needs hardware validation.

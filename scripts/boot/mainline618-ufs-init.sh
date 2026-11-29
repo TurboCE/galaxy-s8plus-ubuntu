@@ -615,16 +615,60 @@ case " $("$BB" cat /proc/cmdline) " in
         [ "$("$BB" tr -d '\000' </proc/device-tree/soc@0/decon-handoff@12860000/status)" = disabled ] ||
             stop 'Rear camera ID requires DECON handoff disabled'
         log 'Starting rear camera sensor identification'
+        rear_link_pid=''
         for module in regmap-i2c g955n-s2mpb02-torch g955n-s5k2l2-readback; do
+            case "$module: $("$BB" cat /proc/cmdline) " in
+                g955n-s5k2l2-readback:*" g955n.rear_camera_link=1 "*)
+                    "$BB" insmod /bin/g955n-csis1-link-test.ko rear_link=1 >/run/g955n-rear-link.log 2>&1 &
+                    rear_link_pid=$!
+                    ready=no
+                    for attempt in 1 2 3 4 5 6 7 8 9 10; do
+                        if "$BB" dmesg | "$BB" grep -q 'CSIS0 armed with all virtual-channel DMA disabled'; then
+                            ready=yes
+                            break
+                        fi
+                        kill -0 "$rear_link_pid" 2>/dev/null || break
+                        "$BB" sleep 0.1
+                    done
+                    if [ "$ready" != yes ]; then
+                        wait "$rear_link_pid" || true
+                        log "$("$BB" cat /run/g955n-rear-link.log)"
+                        stop 'Rear CSIS0 receiver did not arm'
+                    fi
+                    ;;
+            esac
             set --
             case "$module: $("$BB" cat /proc/cmdline) " in
                 g955n-s5k2l2-readback:*" g955n.rear_camera_stream=1 "*) set -- stream_probe=1 ;;
+            esac
+            case "$module: $("$BB" cat /proc/cmdline) " in
+                g955n-s5k2l2-readback:*" g955n.rear_camera_companion=1 "*)
+                    set -- "$@" companion_readback=1
+                    ;;
             esac
             if ! "$BB" insmod "/bin/$module.ko" "$@" >/run/g955n-rear-insmod.log 2>&1; then
                 log "$("$BB" cat /run/g955n-rear-insmod.log)"
                 stop "Rear camera module load failed: $module"
             fi
         done
+        if [ -n "$rear_link_pid" ]; then
+            wait "$rear_link_pid" || true
+        fi
+        case " $("$BB" cat /proc/cmdline) " in
+            *" g955n.rear_camera_companion_rom=1 "*)
+                if [ -f /bin/spi-s3c64xx.ko ] &&
+                   ! "$BB" insmod /bin/spi-s3c64xx.ko >/run/g955n-rear-rom.log 2>&1; then
+                    log "$("$BB" cat /run/g955n-rear-rom.log)"
+                    stop 'Rear camera SPI controller module load failed'
+                fi
+                if ! "$BB" insmod /bin/g955n-camera-rom-id.ko companion_rom_check=1 >/run/g955n-rear-rom.log 2>&1; then
+                    log "$("$BB" cat /run/g955n-rear-rom.log)"
+                    stop 'Rear camera ROM module load failed'
+                fi
+                set -- /sys/bus/spi/drivers/g955n-camera-rear-rom/spi*.*
+                [ -L "$1" ] || log 'Rear camera ROM did not bind'
+                ;;
+        esac
         if [ -f /bin/g955n-rear-camera-state.ko ]; then
             # The read-only snapshot exits with ECANCELED after logging.
             "$BB" insmod /bin/g955n-rear-camera-state.ko 2>/dev/null || true

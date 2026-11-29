@@ -3253,3 +3253,11 @@ repeated MMIO conflict in the recovery boot log. The build is opt-in via
   rear HSI2C controller's FIFO depth for long setfile writes.
 - Verified advancing 2016×1512 frame counts, return to standby,
   automatic TWRP return and restoration of the desktop BOOT.
+
+
+## 2026-11-30 — Trace the rear CSIS0 and C3 path
+
+- Added a read-only CSIS0 link trial for the rear four-lane D-PHY
+  with all virtual-channel DMA disabled.
+- Added read-only 73C3 stream status and a rear module ROM check
+  for the board's companion firmware.
