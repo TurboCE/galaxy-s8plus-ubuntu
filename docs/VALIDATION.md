@@ -8259,3 +8259,28 @@ with the expected Android header. Tests covered a disabled second
 consumer, a disabled ancestor and mixed IOMMU specifier lengths.
 The rejected image also failed through the normal probe command
 before it attempted any ADB call.
+
+
+## 2026-11-29 — Restore and verify the retained BOOT after the camera trial
+
+After the owner entered TWRP, matched recovery and bootloader identity
+and verified a fresh raw backup of the current BOOT and protected
+partitions. EFS and PARAM already differed from the earlier backup.
+Used the fresh hashes to verify both were preserved across the
+BOOT-only write. Restored all 40 MiB of the known-good BOOT, with the
+full readback matching the saved active USB role-link receipt.
+RECOVERY, EFS, CPEFS, RADIO, PARAM and MISC all matched their
+pre-write hashes. USERDATA was outside the restore.
+
+Ubuntu returned on the restored BOOT. GDM, the power-key service,
+USB device mode, the serial login prompt and Wi-Fi were present.
+The kernel journal showed no CAM0 attach fault or kernel Oops.
+Removed the temporary V4L2-trial recovery timer. PipeWire still
+reported the bottom speaker as default.
+
+The native one-shot camera check received two DMA completions and
+read back 922 rows of varying, little-endian 10-bit samples at 3264
+bytes per row, with the buffer tail intact. The receiver, DMA common
+state and clock were restored and the sensor rails returned to idle.
+The V4L2 node was absent by design on the restored BOOT. The revised
+single-consumer V4L2 candidate has yet to be validated on the handset.

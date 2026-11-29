@@ -3184,3 +3184,9 @@ repeated MMIO conflict in the recovery boot log. The build is opt-in via
 
 - Check the embedded Linux device tree for multiple enabled CAM0
   consumers before connecting to recovery for a trial.
+
+
+## 2026-11-29 — Restore the verified BOOT after the camera trial
+
+- Restored the full USB role-link BOOT through TWRP and rechecked
+  Ubuntu, USB serial, Wi-Fi and the native front-camera DMA baseline.
