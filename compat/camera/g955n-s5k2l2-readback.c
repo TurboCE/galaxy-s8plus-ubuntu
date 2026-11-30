@@ -10,10 +10,20 @@
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/pinctrl/consumer.h>
+#include <linux/property.h>
 #include <linux/regulator/consumer.h>
 #include <linux/slab.h>
 #include <linux/spi/spi.h>
 #include <linux/unaligned.h>
+#if defined(G955N_C3_SRAM) && defined(G955N_S5K2L2_SETFILE) && \
+	IS_ENABLED(CONFIG_MEDIA_CONTROLLER) && IS_REACHABLE(CONFIG_VIDEO_DEV) && \
+	IS_REACHABLE(CONFIG_V4L2_FWNODE)
+#define G955N_REAR_MEDIA
+#include <linux/mutex.h>
+#include <media/v4l2-async.h>
+#include <media/v4l2-device.h>
+#include <media/v4l2-subdev.h>
+#endif
 
 static bool stream_probe;
 module_param(stream_probe, bool, 0400);
@@ -109,79 +119,81 @@ static int g955n_rear_companion_stream(struct i2c_client *companion, bool enable
 	return state == enable ? 0 : -EIO;
 }
 
-static int g955n_rear_test_stream(struct i2c_client *client, struct i2c_client *companion)
+static int g955n_rear_start(struct i2c_client *client, struct i2c_client *companion)
 {
 	static const u8 start[] = { 0x01, 0x00, 0x01, 0x03 };
-	static const u8 stop[] = { 0x01, 0x00, 0x00 };
-	u8 previous = 0xff, count;
-	unsigned int i, changes = 0;
-	int ret, off;
+	static const u8 mode[] = { 0x00, 0x42, 0x00, 0x07 };
+	int ret;
 
 	ret = g955n_rear_setfile(client, s5k2l2_global, ARRAY_SIZE(s5k2l2_global));
+	if (!ret)
+		ret = g955n_rear_setfile(client, s5k2l2_mode, ARRAY_SIZE(s5k2l2_mode));
 	if (ret)
 		return ret;
-	ret = g955n_rear_setfile(client, s5k2l2_mode, ARRAY_SIZE(s5k2l2_mode));
-	if (ret)
-		return ret;
-
 	if (companion) {
 		/* Samsung's companion mode 7 is 2016x1512 at 30 fps. */
-		const u8 mode[] = { 0x00, 0x42, 0x00, 0x07 };
-
 		ret = g955n_rear_write(companion, mode, sizeof(mode));
 		if (!ret)
 			ret = g955n_rear_companion_stream(companion, true);
 		if (ret)
-			goto stop_companion;
+			return ret;
 		usleep_range(8000, 8500);
 	}
-	ret = g955n_rear_write(client, start, sizeof(start));
+	return g955n_rear_write(client, start, sizeof(start));
+}
+
+static int g955n_rear_stop(struct i2c_client *client, struct i2c_client *companion)
+{
+	static const u8 stop[] = { 0x01, 0x00, 0x00 };
+	unsigned int i;
+	u8 count;
+	int ret, off;
+
+	ret = g955n_rear_write(client, stop, sizeof(stop));
 	if (!ret) {
-		ret = -ETIMEDOUT;
 		for (i = 0; i < 50; i++) {
-			int status = g955n_rear_frame_count(client, &count);
-
-			if (status) {
-				ret = status;
+			ret = g955n_rear_frame_count(client, &count);
+			if (ret || count == 0xff)
 				break;
-			}
-			if (count != 0xff && previous != 0xff && count != previous)
-				changes++;
-			previous = count;
-			if (changes == 8) {
-				ret = 0;
-				break;
-			}
 			msleep(20);
 		}
+		if (i == 50)
+			ret = -ETIMEDOUT;
 	}
-
-	off = g955n_rear_write(client, stop, sizeof(stop));
-	if (!off) {
-		off = -ETIMEDOUT;
-		for (i = 0; i < 50; i++) {
-			int status = g955n_rear_frame_count(client, &count);
-
-			if (status || count == 0xff) {
-				off = status;
-				break;
-			}
-			msleep(20);
-		}
-	}
-	if (off)
-		dev_err(&client->dev, "rear sensor standby not confirmed: %d\n", off);
-	ret = ret ?: off;
-	if (!ret)
-		dev_info(&client->dev, "rear 2016x1512 frame counter advanced %u times and returned to standby\n",
-			 changes);
-
-stop_companion:
 	if (companion) {
 		off = g955n_rear_companion_stream(companion, false);
 		ret = ret ?: off;
 	}
 	return ret;
+}
+
+static int g955n_rear_test_stream(struct i2c_client *client, struct i2c_client *companion)
+{
+	u8 previous = 0xff, count;
+	unsigned int i, changes = 0;
+	int ret, off;
+
+	ret = g955n_rear_start(client, companion);
+	if (!ret) {
+		for (i = 0; i < 50; i++) {
+			ret = g955n_rear_frame_count(client, &count);
+			if (ret)
+				break;
+			if (count != 0xff && previous != 0xff && count != previous)
+				changes++;
+			previous = count;
+			if (changes == 8)
+				break;
+			msleep(20);
+		}
+		if (i == 50)
+			ret = -ETIMEDOUT;
+	}
+	off = g955n_rear_stop(client, companion);
+	if (!ret && !off)
+		dev_info(&client->dev, "rear 2016x1512 frame counter advanced %u times and returned to standby\n",
+			 changes);
+	return ret ?: off;
 }
 #endif
 
@@ -218,6 +230,12 @@ struct rear_probe {
 	struct clk_bulk_data clocks[2];
 	unsigned int enabled;
 	bool clocks_on;
+#ifdef G955N_REAR_MEDIA
+	struct v4l2_subdev subdev;
+	struct media_pad pad;
+	struct mutex lock;
+	struct i2c_client *companion;
+#endif
 };
 
 static int g955n_rear_drop(struct rear_probe *rear, enum rear_supply id)
@@ -263,6 +281,8 @@ static int g955n_rear_power_off(struct rear_probe *rear)
 		step = g955n_rear_drop(rear, sensor_off[i]);
 		ret = ret ?: step;
 	}
+	rear->enabled = 0;
+	rear->clocks_on = false;
 	return ret;
 }
 
@@ -321,7 +341,7 @@ static int g955n_rear_companion_read(struct i2c_client *client, u16 reg, u16 *va
 	return 0;
 }
 
-static int g955n_c3_check(struct device *sensor, struct i2c_client *companion);
+static int g955n_c3_check(struct device *sensor, struct i2c_client *companion, bool video);
 
 /* The stock preprocessor driver reads these registers over control I²C. */
 static int g955n_rear_companion_status(struct i2c_client *sensor)
@@ -348,7 +368,7 @@ static int g955n_rear_companion_status(struct i2c_client *sensor)
 	if (!ret && companion_fw_check && stream)
 		ret = -EBUSY;
 	if (!ret)
-		ret = g955n_c3_check(&sensor->dev, companion);
+		ret = g955n_c3_check(&sensor->dev, companion, false);
 #ifdef G955N_S5K2L2_SETFILE
 	if (!ret && companion_link_probe)
 		ret = g955n_rear_test_stream(sensor, companion);
@@ -500,7 +520,7 @@ free:
 	return ret;
 }
 
-static int g955n_c3_verify_firmware(struct spi_device *spi, struct i2c_client *companion)
+static int g955n_c3_verify_firmware(struct spi_device *spi, struct i2c_client *companion, bool video)
 {
 	const struct firmware *firmware;
 	u32 length, expected, actual;
@@ -545,9 +565,9 @@ static int g955n_c3_verify_firmware(struct spi_device *spi, struct i2c_client *c
 		if (actual != expected)
 			ret = -EBADMSG;
 	}
-	if (!ret && companion_fw_start)
+	if (!ret && (companion_fw_start || video))
 		ret = g955n_c3_start_firmware(spi, companion, packet);
-	if (!ret && companion_link_probe) {
+	if (!ret && (companion_link_probe || video)) {
 		/* Use Samsung's no-M2M-calibration branch for packet observation. */
 		ret = g955n_c3_spi_write(spi, packet, 0x0044, 0);
 		if (!ret)
@@ -564,7 +584,7 @@ release:
 
 #endif
 
-static int g955n_c3_check(struct device *sensor, struct i2c_client *companion)
+static int g955n_c3_check(struct device *sensor, struct i2c_client *companion, bool video)
 {
 	struct device_node *node;
 	struct spi_device *spi;
@@ -595,8 +615,8 @@ static int g955n_c3_check(struct device *sensor, struct i2c_client *companion)
 		usleep_range(1000, 1500);
 	}
 #ifdef G955N_C3_SRAM
-	if (!ret && companion_fw_check) {
-		ret = g955n_c3_verify_firmware(spi, companion);
+	if (!ret && (companion_fw_check || video)) {
+		ret = g955n_c3_verify_firmware(spi, companion, video);
 		if (ret)
 			dev_warn(sensor, "rear companion firmware test failed: %d\n", ret);
 	}
@@ -605,11 +625,195 @@ static int g955n_c3_check(struct device *sensor, struct i2c_client *companion)
 	return ret;
 }
 
+static int g955n_rear_power_on(struct device *dev, struct rear_probe *rear)
+{
+	struct pinctrl_state *mclk;
+	int ret, cleanup;
+
+	mclk = pinctrl_lookup_state(rear->pins, "mclk");
+	if (IS_ERR(mclk))
+		return PTR_ERR(mclk);
+	ret = clk_bulk_prepare_enable(ARRAY_SIZE(rear->clocks), rear->clocks);
+	if (ret)
+		return ret;
+	rear->clocks_on = true;
+	while (rear->enabled < NUM_SUPPLIES) {
+		unsigned int i = rear->enabled;
+
+		ret = regulator_enable(rear->supply[i]);
+		if (ret) {
+			dev_err_probe(dev, ret, "enable %s failed\n", supply_names[i]);
+			goto off;
+		}
+		rear->enabled++;
+		if (i == AF_VDD)
+			usleep_range(2000, 2500);
+	}
+	ret = pinctrl_select_state(rear->pins, mclk);
+	if (ret)
+		goto off;
+	usleep_range(10000, 10500);
+	gpiod_set_value_cansleep(rear->sensor_reset, 0);
+	gpiod_set_value_cansleep(rear->ois_reset, 0);
+	gpiod_set_value_cansleep(rear->comp_reset, 0);
+	usleep_range(1300, 1700);
+
+	return 0;
+off:
+	cleanup = g955n_rear_power_off(rear);
+	if (cleanup)
+		dev_err(dev, "rear camera power-off failed: %d\n", cleanup);
+	return ret;
+}
+
+#ifdef G955N_REAR_MEDIA
+static int g955n_rear_verify_i2c(struct i2c_client *sensor, struct i2c_client *companion)
+{
+	u16 id, stream, revision;
+	int ret;
+
+	ret = g955n_rear_companion_read(sensor, 0, &id);
+	if (!ret)
+		ret = g955n_rear_companion_read(sensor, 2, &revision);
+	if (ret)
+		return ret;
+	if (id != 0x20c2 || (revision >> 8) != 0xa3)
+		return -ENODEV;
+	ret = g955n_rear_companion_read(companion, 0, &id);
+	if (ret)
+		return ret;
+	if (id != 0x73c3)
+		return -ENODEV;
+	ret = g955n_rear_companion_read(companion, 0x6800, &stream);
+	return ret ?: (stream ? -EBUSY : 0);
+}
+
+static int g955n_rear_video_stream(struct v4l2_subdev *sd, int enable)
+{
+	struct rear_probe *rear = container_of(sd, struct rear_probe, subdev);
+	struct i2c_client *client = v4l2_get_subdevdata(sd);
+	struct i2c_client *companion;
+	int ret, off;
+
+	mutex_lock(&rear->lock);
+	if (!enable) {
+		ret = 0;
+		if (!rear->companion)
+			goto unlock;
+		ret = g955n_rear_stop(client, rear->companion);
+		i2c_unregister_device(rear->companion);
+		rear->companion = NULL;
+		goto power_off;
+	}
+	ret = -EBUSY;
+	if (rear->companion)
+		goto unlock;
+	ret = g955n_rear_power_on(&client->dev, rear);
+	if (ret)
+		goto unlock;
+	companion = i2c_new_dummy_device(client->adapter, 0x3d);
+	if (IS_ERR(companion)) {
+		ret = PTR_ERR(companion);
+		goto power_off;
+	}
+	ret = g955n_rear_verify_i2c(client, companion);
+	if (!ret)
+		ret = g955n_c3_check(&client->dev, companion, true);
+	if (!ret) {
+		ret = g955n_rear_start(client, companion);
+		if (ret)
+			g955n_rear_stop(client, companion);
+	}
+	if (!ret) {
+		rear->companion = companion;
+		goto unlock;
+	}
+	i2c_unregister_device(companion);
+power_off:
+	off = g955n_rear_power_off(rear);
+	ret = ret ?: off;
+unlock:
+	mutex_unlock(&rear->lock);
+	return ret;
+}
+
+static int g955n_rear_video_format(struct v4l2_subdev *sd, struct v4l2_subdev_state *state,
+				  struct v4l2_subdev_format *format)
+{
+	if (format->pad)
+		return -EINVAL;
+	format->format = (struct v4l2_mbus_framefmt) {
+		.width = 2016,
+		.height = 1512,
+		.code = MEDIA_BUS_FMT_SBGGR10_1X10,
+		.field = V4L2_FIELD_NONE,
+		.colorspace = V4L2_COLORSPACE_RAW,
+		.quantization = V4L2_QUANTIZATION_FULL_RANGE,
+		.xfer_func = V4L2_XFER_FUNC_NONE,
+	};
+	return 0;
+}
+
+static int g955n_rear_init_state(struct v4l2_subdev *sd, struct v4l2_subdev_state *state)
+{
+	struct v4l2_subdev_format format = { .pad = 0 };
+
+	g955n_rear_video_format(sd, state, &format);
+	*v4l2_subdev_state_get_format(state, 0) = format.format;
+	return 0;
+}
+
+static const struct v4l2_subdev_internal_ops g955n_rear_internal_ops = {
+	.init_state = g955n_rear_init_state,
+};
+
+static const struct v4l2_subdev_video_ops g955n_rear_video_ops = {
+	.s_stream = g955n_rear_video_stream,
+};
+
+static const struct v4l2_subdev_pad_ops g955n_rear_pad_ops = {
+	.get_fmt = g955n_rear_video_format,
+	.set_fmt = g955n_rear_video_format,
+};
+
+static const struct v4l2_subdev_ops g955n_rear_subdev_ops = {
+	.video = &g955n_rear_video_ops,
+	.pad = &g955n_rear_pad_ops,
+};
+
+static int g955n_rear_register_video(struct i2c_client *client, struct rear_probe *rear)
+{
+	struct v4l2_subdev *sd = &rear->subdev;
+	int ret;
+
+	if (stream_probe || companion_readback || companion_fw_check || companion_fw_start ||
+	    companion_link_probe)
+		return -EINVAL;
+	mutex_init(&rear->lock);
+	v4l2_i2c_subdev_init(sd, client, &g955n_rear_subdev_ops);
+	sd->internal_ops = &g955n_rear_internal_ops;
+	sd->entity.function = MEDIA_ENT_F_CAM_SENSOR;
+	rear->pad.flags = MEDIA_PAD_FL_SOURCE;
+	ret = media_entity_pads_init(&sd->entity, 1, &rear->pad);
+	if (ret)
+		return ret;
+	ret = v4l2_subdev_init_finalize(sd);
+	if (ret)
+		goto cleanup_entity;
+	ret = v4l2_async_register_subdev_sensor(sd);
+	if (!ret)
+		return 0;
+	v4l2_subdev_cleanup(sd);
+cleanup_entity:
+	media_entity_cleanup(&sd->entity);
+	return ret;
+}
+#endif
+
 static int g955n_s5k2l2_probe(struct i2c_client *client)
 {
 	struct device *dev = &client->dev;
 	struct rear_probe *rear;
-	struct pinctrl_state *mclk;
 	u8 address[] = { 0, 0 };
 	u8 id[3];
 	struct i2c_msg messages[] = {
@@ -639,33 +843,16 @@ static int g955n_s5k2l2_probe(struct i2c_client *client)
 	ret = g955n_rear_get_resources(dev, rear);
 	if (ret)
 		return ret;
-	mclk = pinctrl_lookup_state(rear->pins, "mclk");
-	if (IS_ERR(mclk))
-		return PTR_ERR(mclk);
-	ret = clk_bulk_prepare_enable(ARRAY_SIZE(rear->clocks), rear->clocks);
+#ifdef G955N_REAR_MEDIA
+	if (device_property_present(dev, "samsung,rear-video"))
+		return g955n_rear_register_video(client, rear);
+#else
+	if (device_property_present(dev, "samsung,rear-video"))
+		return -EOPNOTSUPP;
+#endif
+	ret = g955n_rear_power_on(dev, rear);
 	if (ret)
 		return ret;
-	rear->clocks_on = true;
-	while (rear->enabled < NUM_SUPPLIES) {
-		unsigned int i = rear->enabled;
-
-		ret = regulator_enable(rear->supply[i]);
-		if (ret) {
-			dev_err_probe(dev, ret, "enable %s failed\n", supply_names[i]);
-			goto off;
-		}
-		rear->enabled++;
-		if (i == AF_VDD)
-			usleep_range(2000, 2500);
-	}
-	ret = pinctrl_select_state(rear->pins, mclk);
-	if (ret)
-		goto off;
-	usleep_range(10000, 10500);
-	gpiod_set_value_cansleep(rear->sensor_reset, 0);
-	gpiod_set_value_cansleep(rear->ois_reset, 0);
-	gpiod_set_value_cansleep(rear->comp_reset, 0);
-	usleep_range(1300, 1700);
 
 	ret = i2c_transfer(client->adapter, messages, ARRAY_SIZE(messages));
 	if (ret == ARRAY_SIZE(messages)) {
@@ -693,7 +880,6 @@ static int g955n_s5k2l2_probe(struct i2c_client *client)
 		ret = ret < 0 ? ret : -EIO;
 		dev_err_probe(dev, ret, "rear camera sensor register read failed\n");
 	}
-off:
 	cleanup = g955n_rear_power_off(rear);
 	if (cleanup)
 		dev_err(dev, "rear camera power-off failed: %d\n", cleanup);
@@ -701,6 +887,21 @@ off:
 		dev_info(dev, "rear camera power-off complete\n");
 	/* This driver only identifies the sensor. It owns no stream. */
 	return ret ?: cleanup;
+}
+
+static void g955n_s5k2l2_remove(struct i2c_client *client)
+{
+#ifdef G955N_REAR_MEDIA
+	struct v4l2_subdev *sd;
+
+	if (!device_property_present(&client->dev, "samsung,rear-video"))
+		return;
+	sd = i2c_get_clientdata(client);
+	v4l2_async_unregister_subdev(sd);
+	g955n_rear_video_stream(sd, 0);
+	v4l2_subdev_cleanup(sd);
+	media_entity_cleanup(&sd->entity);
+#endif
 }
 
 static const struct of_device_id g955n_s5k2l2_of_match[] = {
@@ -715,6 +916,7 @@ static struct i2c_driver g955n_s5k2l2_driver = {
 		.of_match_table = g955n_s5k2l2_of_match,
 	},
 	.probe = g955n_s5k2l2_probe,
+	.remove = g955n_s5k2l2_remove,
 };
 module_i2c_driver(g955n_s5k2l2_driver);
 

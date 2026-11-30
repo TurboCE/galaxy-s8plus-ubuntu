@@ -3296,3 +3296,9 @@ repeated MMIO conflict in the recovery boot log. The build is opt-in via
 - Batched independent SRAM writes and selected the short-PIO
   wait only for the Exynos8895 camera SPI controller.
 - Checked firmware CRC and boot signature after the faster upload.
+
+## 2026-11-30 — Rear camera V4L2 capture
+
+Added an opt-in rear V4L2 topology for the S5K2L2 and CSIS0,
+with the C3 firmware lifecycle tied to the video stream.
+The rear trial has one CAM0 IOMMU owner.

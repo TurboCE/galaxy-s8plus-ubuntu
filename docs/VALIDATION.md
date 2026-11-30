@@ -8723,3 +8723,20 @@ matching CRC and firmware signature. It completed two VC0 DMA
 frames with zero DMA error status and confirmed the stop.
 The translated buffer held 1512 RAW10 rows at a 4032-byte
 stride with its trailing sentinel intact.
+
+## 2026-11-30 — Rear V4L2 MMAP
+
+SM-G955N Linux 6.18.0 read-only trial with DECON disabled and
+CSIS0 as the sole CAM0 owner. The rear node reported 2016×1512
+BG10. STREAMON, dequeue, requeue and STREAMOFF succeeded in
+two groups of 18 frames (7.1 and 7.0 fps including startup
+and sample checks). Each frame had the expected size and
+sequence and variable 10-bit samples. Both starts verified
+C3 SRAM CRC 0xca772198. The receiver restored the PHY and
+33.3125 MHz CAM clock after both streams. No camera DMA
+error or kernel fault appeared in the captured trial log.
+
+The trial returned to TWRP automatically and restored the
+original Ubuntu BOOT with matching full-partition readback.
+This validates the rear-only kernel path. A shared front/rear
+Ubuntu topology and rear desktop applications are pending.

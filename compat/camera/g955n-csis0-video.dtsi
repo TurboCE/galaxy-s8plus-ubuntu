@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: GPL-2.0-only
+
+#include <dt-bindings/media/video-interfaces.h>
+
+/* Select this topology for a rear-only V4L2 trial. CAM0 has one owner. */
+&{/soc@0/csis1-buffer-test} {
+	status = "disabled";
+};
+
+&{/soc@0/csis@12cb0000} {
+	status = "disabled";
+};
+
+&{/soc@0} {
+	csis@12ca0000 {
+		compatible = "samsung,sm-g955n-csis0";
+		reg = <0x12ca0000 0x1420>;
+		iommus = <&{/soc@0/iommu@12d10000}>;
+
+		port {
+			csis0_in: endpoint {
+				bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
+				clock-lanes = <0>;
+				data-lanes = <1 2 3 4>;
+				remote-endpoint = <&csis0_sensor_out>;
+			};
+		};
+	};
+};
+
+&{/soc@0/i2c@10990000/camera@2d} {
+	samsung,rear-video;
+
+	port {
+		csis0_sensor_out: endpoint {
+			bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
+			clock-lanes = <0>;
+			data-lanes = <1 2 3 4>;
+			remote-endpoint = <&csis0_in>;
+		};
+	};
+};

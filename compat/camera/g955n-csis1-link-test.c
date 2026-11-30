@@ -146,7 +146,6 @@
 #define CSIS_HEIGHT		918
 /* Both storage modes write four additional rows in this sensor mode. */
 #define CSIS_DMA_HEIGHT		922
-#define CSIS_VIDEO_BYTES	(CSIS_WIDTH * CSIS_DMA_HEIGHT * sizeof(u16))
 #define CSIS_BUFFER_BYTES	SZ_4M
 #define CSIS_REAR_WIDTH		2016
 #define CSIS_REAR_HEIGHT	1512
@@ -194,6 +193,7 @@ struct csis_capture {
 	int (*stream)(struct csis_capture *request, bool on);
 	bool (*frame)(struct csis_capture *request, const void *pixels, unsigned int length);
 	bool pack12;
+	bool rear;
 };
 
 static int g955n_csis1_read_register(resource_size_t addr, u32 *value)
@@ -358,7 +358,7 @@ static int g955n_csis1_dma_common(struct regmap *pmu, struct csis_capture *reque
 	if (!ret)
 		pr_info(KBUILD_MODNAME ": stock CSISx4 DMA common settings read back\n");
 	if (!ret && request)
-		ret = g955n_csis1_test(pmu, request, rear_capture);
+		ret = g955n_csis1_test(pmu, request, request->rear);
 	if (capture_unsafe)
 		goto unmap;
 
@@ -603,7 +603,7 @@ static int g955n_csis1_grab_frame(void __iomem *regs, struct csis_capture *reque
 
 	ret = readl_poll_timeout(regs + CSIS_INTERRUPT_SOURCE, status,
 				 status & CSIS_VC0_END, 500,
-				 table ? 90000000 : 2000000);
+				 table && !request->stream ? 90000000 : 2000000);
 	if (ret)
 		return ret;
 	if (!request->frame)
@@ -714,8 +714,9 @@ static int g955n_csis1_capture(void __iomem *regs, struct csis_capture *request)
 	static const unsigned int offsets[] = {
 		CSIS_DMA0_FMT, CSIS_DMA0_SKIP, CSIS_DMA0_RESOL, CSIS_DMA0_SEQ, CSIS_DMA_DATA_CTRL,
 	};
-	const unsigned int width = rear_capture ? CSIS_REAR_WIDTH : CSIS_WIDTH;
-	const unsigned int rows = rear_capture ? CSIS_REAR_MAX_ROWS : CSIS_DMA_HEIGHT;
+	const unsigned int width = request->rear ? CSIS_REAR_WIDTH : CSIS_WIDTH;
+	const unsigned int rows = request->rear ?
+		(request->stream ? CSIS_REAR_HEIGHT : CSIS_REAR_MAX_ROWS) : CSIS_DMA_HEIGHT;
 	const unsigned int stride = width * (request->pack12 ? 3 : 4) / 2;
 	const unsigned int frame_bytes = rows * stride;
 	const u32 settings[] = { request->pack12 ? CSIS_DMA_PACK12 : 0, 0, width, 0xff, BIT(0) };
@@ -770,7 +771,7 @@ static int g955n_csis1_capture(void __iomem *regs, struct csis_capture *request)
 	}
 	pr_info(KBUILD_MODNAME ": CAM0 System MMU active for VC0 DMA\n");
 	ret = -ENOMEM;
-	if (rear_capture) {
+	if (request->rear) {
 		struct sg_page_iter page;
 		unsigned long offset = 0;
 
@@ -864,8 +865,14 @@ configure:
 			if (!request->frame || !request->frame(request, pixels, frame_bytes))
 				break;
 		}
-		memset(pixels, CSIS_DMA_SENTINEL, CSIS_BUFFER_BYTES);
-		dma_sync_single_for_device(dev, iova, CSIS_BUFFER_BYTES, DMA_BIDIRECTIONAL);
+		if (table) {
+			memset(pixels, CSIS_DMA_SENTINEL, CSIS_REAR_BUFFER_BYTES);
+			flush_kernel_vmap_range(pixels, CSIS_REAR_BUFFER_BYTES);
+			dma_sync_sgtable_for_device(dev, table, DMA_BIDIRECTIONAL);
+		} else {
+			memset(pixels, CSIS_DMA_SENTINEL, CSIS_BUFFER_BYTES);
+			dma_sync_single_for_device(dev, iova, CSIS_BUFFER_BYTES, DMA_BIDIRECTIONAL);
+		}
 		writel(readl(regs + CSIS_INTERRUPT_SOURCE), regs + CSIS_INTERRUPT_SOURCE);
 	}
 restore:
@@ -987,7 +994,9 @@ release_csis:
 
 static int g955n_csis1_run(struct csis_capture *request)
 {
-	const unsigned long probe_rate = rear_double_bus ? 266500000 : 133250000;
+	const unsigned long probe_rate =
+		(rear_double_bus || (request && request->rear && request->stream)) ?
+		266500000 : 133250000;
 	struct of_phandle_args spec = { .args_count = 1, .args = { CLK_DOUT_CMU_CAM_BUS } };
 	struct regmap *pmu;
 	struct clk *bus;
@@ -1065,7 +1074,23 @@ struct csis_video {
 	struct video_device *video;
 	struct v4l2_subdev *sensor;
 	u32 sensor_pad;
+	bool rear;
 };
+
+static unsigned int g955n_video_width(const struct csis_video *camera)
+{
+	return camera->rear ? CSIS_REAR_WIDTH : CSIS_WIDTH;
+}
+
+static unsigned int g955n_video_height(const struct csis_video *camera)
+{
+	return camera->rear ? CSIS_REAR_HEIGHT : CSIS_DMA_HEIGHT;
+}
+
+static unsigned int g955n_video_bytes(const struct csis_video *camera)
+{
+	return g955n_video_width(camera) * g955n_video_height(camera) * sizeof(u16);
+}
 
 struct csis_video_capture {
 	struct csis_capture request;
@@ -1094,10 +1119,11 @@ static ssize_t g955n_csis1_video_read(struct file *file, char __user *buf,
 				     size_t size, loff_t *pos)
 {
 	struct csis_video *camera = video_drvdata(file);
-	const unsigned int bytes = CSIS_WIDTH * CSIS_DMA_HEIGHT * sizeof(u16);
+	const unsigned int bytes = g955n_video_bytes(camera);
 	struct csis_video_capture frame = {
 		.camera = camera,
 		.request.stream = g955n_csis1_video_stream,
+		.request.rear = camera->rear,
 	};
 	ssize_t ret;
 
@@ -1151,10 +1177,13 @@ static int g955n_csis1_queue_setup(struct vb2_queue *q, unsigned int *buffers,
 				   unsigned int *planes, unsigned int sizes[],
 				   struct device *alloc_devs[])
 {
+	struct csis_stream *stream = vb2_get_drv_priv(q);
+	unsigned int bytes = g955n_video_bytes(stream->camera);
+
 	if (*planes)
-		return *planes != 1 || sizes[0] < CSIS_VIDEO_BYTES ? -EINVAL : 0;
+		return *planes != 1 || sizes[0] < bytes ? -EINVAL : 0;
 	*planes = 1;
-	sizes[0] = CSIS_VIDEO_BYTES;
+	sizes[0] = bytes;
 	return 0;
 }
 
@@ -1214,6 +1243,7 @@ static void g955n_csis1_capture_work(struct work_struct *work)
 		.camera = camera,
 		.streaming = stream,
 		.request.stream = g955n_csis1_video_stream,
+		.request.rear = camera->rear,
 		.request.frame = g955n_csis1_deliver_frame,
 	};
 	bool pending;
@@ -1318,9 +1348,13 @@ static struct video_device *g955n_csis1_alloc_video(struct csis_video *camera)
 
 static int g955n_csis1_querycap(struct file *file, void *fh, struct v4l2_capability *cap)
 {
-	strscpy(cap->driver, "g955n-csis1", sizeof(cap->driver));
-	strscpy(cap->card, "SM-G955N Front Camera", sizeof(cap->card));
-	strscpy(cap->bus_info, "platform:12cb0000.csis", sizeof(cap->bus_info));
+	struct csis_video *camera = video_drvdata(file);
+
+	strscpy(cap->driver, camera->rear ? "g955n-csis0" : "g955n-csis1", sizeof(cap->driver));
+	strscpy(cap->card, camera->rear ? "SM-G955N Rear Camera" : "SM-G955N Front Camera",
+		sizeof(cap->card));
+	strscpy(cap->bus_info, camera->rear ? "platform:12ca0000.csis" : "platform:12cb0000.csis",
+		sizeof(cap->bus_info));
 	return 0;
 }
 
@@ -1334,13 +1368,15 @@ static int g955n_csis1_enum_fmt(struct file *file, void *fh, struct v4l2_fmtdesc
 
 static int g955n_csis1_fmt(struct file *file, void *fh, struct v4l2_format *fmt)
 {
+	struct csis_video *camera = video_drvdata(file);
+
 	fmt->fmt.pix = (struct v4l2_pix_format) {
-		.width = CSIS_WIDTH,
-		.height = CSIS_DMA_HEIGHT,
+		.width = g955n_video_width(camera),
+		.height = g955n_video_height(camera),
 		.pixelformat = V4L2_PIX_FMT_SBGGR10,
 		.field = V4L2_FIELD_NONE,
-		.bytesperline = CSIS_WIDTH * sizeof(u16),
-		.sizeimage = CSIS_WIDTH * CSIS_DMA_HEIGHT * sizeof(u16),
+		.bytesperline = g955n_video_width(camera) * sizeof(u16),
+		.sizeimage = g955n_video_bytes(camera),
 		.colorspace = V4L2_COLORSPACE_RAW,
 		.quantization = V4L2_QUANTIZATION_FULL_RANGE,
 		.xfer_func = V4L2_XFER_FUNC_NONE,
@@ -1351,11 +1387,13 @@ static int g955n_csis1_fmt(struct file *file, void *fh, struct v4l2_format *fmt)
 static int g955n_csis1_enum_framesizes(struct file *file, void *fh,
 				       struct v4l2_frmsizeenum *size)
 {
+	struct csis_video *camera = video_drvdata(file);
+
 	if (size->index || size->pixel_format != V4L2_PIX_FMT_SBGGR10)
 		return -EINVAL;
 	size->type = V4L2_FRMSIZE_TYPE_DISCRETE;
-	size->discrete.width = CSIS_WIDTH;
-	size->discrete.height = CSIS_DMA_HEIGHT;
+	size->discrete.width = g955n_video_width(camera);
+	size->discrete.height = g955n_video_height(camera);
 	return 0;
 }
 
@@ -1405,7 +1443,8 @@ static int g955n_csis1_video_bound(struct v4l2_async_notifier *notifier,
 	ret = v4l2_subdev_call_state_active(sd, pad, get_fmt, &format);
 	if (ret)
 		return ret;
-	if (format.format.width != CSIS_WIDTH || format.format.height != CSIS_HEIGHT ||
+	if (format.format.width != g955n_video_width(camera) ||
+	    format.format.height != (camera->rear ? CSIS_REAR_HEIGHT : CSIS_HEIGHT) ||
 	    format.format.code != MEDIA_BUS_FMT_SBGGR10_1X10)
 		return -EINVAL;
 	mutex_lock(&camera->lock);
@@ -1433,7 +1472,7 @@ static int g955n_csis1_video_complete(struct v4l2_async_notifier *notifier)
 		return -ENOMEM;
 	vdev->release = video_device_release;
 #endif
-	strscpy(vdev->name, "SM-G955N CSIS1", sizeof(vdev->name));
+	strscpy(vdev->name, camera->rear ? "SM-G955N CSIS0" : "SM-G955N CSIS1", sizeof(vdev->name));
 	vdev->v4l2_dev = &camera->v4l2;
 	vdev->fops = &g955n_csis1_video_fops;
 	vdev->ioctl_ops = &g955n_csis1_video_ioctls;
@@ -1509,6 +1548,7 @@ static int g955n_csis1_video_probe(struct platform_device *pdev)
 		fwnode_handle_put(endpoint);
 		return -ENOMEM;
 	}
+	camera->rear = of_device_is_compatible(dev->of_node, "samsung,sm-g955n-csis0");
 	mutex_init(&camera->lock);
 	mutex_init(&camera->sensor_lock);
 	camera->v4l2.release = g955n_csis1_video_release;
@@ -1546,6 +1586,7 @@ static void g955n_csis1_video_remove(struct platform_device *pdev)
 
 static const struct of_device_id g955n_csis1_video_match[] = {
 	{ .compatible = "samsung,sm-g955n-csis1" },
+	{ .compatible = "samsung,sm-g955n-csis0" },
 	{ }
 };
 
@@ -1561,7 +1602,7 @@ static struct platform_driver g955n_csis1_video_driver = {
 
 static int __init g955n_csis1_link_test(void)
 {
-	struct csis_capture request = { .pack12 = raw10_pack12 };
+	struct csis_capture request = { .pack12 = raw10_pack12, .rear = rear_capture };
 	int modes = clock_status + dma_common_status + dma_common_setup + capture + rear_link +
 		    rear_capture + !!clock_register;
 	int ret;

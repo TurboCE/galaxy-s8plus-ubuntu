@@ -343,3 +343,18 @@ a kernel fault when two separate camera consumers claimed that
 System MMU. Rear sensor identification and frame generation
 and CSIS0 packet reception have passed. Pixel capture and
 autofocus remain open.
+
+### Rear V4L2 capture
+
+For a rear-only topology, include `g955n-csis0-video.dtsi` with the
+rear I²C, torch regulator, and C3 SPI fragments. The fragment disables
+CSIS1 and the buffer-test node and assigns CAM0 to CSIS0.
+Build the sensor module with `G955N_C3_SRAM` and `G955N_S5K2L2_SETFILE`.
+Use the validated short-PIO SPI driver from proposal 0152 and supply the
+device's stock C3 firmware through the Linux firmware loader.
+
+Load the same media and VB2 modules as for the front camera. In video
+mode, the rear pipeline exposes one capture format, 2016×1512 BG10,
+with a 4032-byte row stride. The sensor powers up, verifies the C3
+firmware, and starts streaming when buffers are queued. STREAMOFF
+stops both devices and releases the rear rails.
