@@ -3411,3 +3411,8 @@ standard udev camera paths for the reviewed camera stack.
 - The Samsung FTS8CD56 parser continues through the counted FIFO
   after ready, status and debug events. This preserves contacts and
   releases that were read in the same transaction.
+
+
+- Retained the SM-G955N BOOT containing the touch FIFO fix after
+  boot, RTC-woken s2idle and hardware regression checks. The rebuilt
+  image includes the camera-specific HSI2C controller variant.

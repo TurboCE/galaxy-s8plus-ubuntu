@@ -9274,3 +9274,56 @@ STMFTS path and empty-record behavior also passed. The Linux
 boot and suspend still needs validation on the rebuilt BOOT.
 The controller error payload observed in the earlier resume
 log remains unresolved.
+
+
+### Retained touch FIFO BOOT and rear-camera regression check
+
+The first full build matched the running kernel release, configuration
+and exported module symbols. Its initial touchscreen and s2idle
+checks passed, but the rear camera timed out on global setfile
+transaction 13. The cached kernel tree omitted the built-in 16-byte
+camera HSI2C variant. The same device tree used the generic fallback
+on that build. This demonstrated why the module symbol list alone
+cannot verify that the build retains the active device drivers.
+
+The second build applied the camera HSI2C and short-PIO SPI proposals
+alongside the touch FIFO and fuel-gauge fixes. Its built-in Samsung
+compatible strings include all of those in the previous working
+Image, including the 16-byte camera variant. The embedded board DT,
+initramfs and outer Samsung DT matched the previous working BOOT.
+Verified fresh backups, protected partitions and full BOOT readback
+through automatic TWRP transitions.
+
+The retained kernel booted Ubuntu Wayland, registered the STMFTS
+touchscreen and returned to the same boot after 22.65 seconds in
+s2idle. The check resolves the RTC IRQ number from its handler name
+and the live IRQ table because Linux may assign a different IRQ
+number after rebuilding the kernel. USB serial, Wi-Fi reconnection
+and NFC initiator discovery worked after resume. The temporary
+return timer was removed and a full verified BOOT backup saved.
+
+Ordinary PipeWire camera clients received 12 front and 12 rear
+YUY2 frames after resume. An additional rear/front/rear sequence
+received 12 frames per open. CAM0 returned to runtime suspend once
+the last client closed, and no setfile timeout recurred. GNOME
+Wayland reported Mali-G71 Panfrost on the connected DSI output.
+Simultaneous PipeWire silent playback and microphone capture also
+completed with the default MAX98506 bottom output and no saved
+capture samples. The known Wi-Fi scan suppression and optional
+TXCAP messages remained. The STMFTS error payload still needs
+decoding. Physical touch login and rear optical quality still
+need a handset trial with a user and a known lit scene respectively.
+
+### Suspend depth and RTC accounting
+
+An RTC-woken s2idle interval appeared in the kernel journal while
+the difference between CLOCK_BOOTTIME and CLOCK_MONOTONIC stayed
+unchanged. The registered RTC reported matching UTC time and
+Ubuntu reported NTP synchronized. The retained configuration has
+CPU Idle, CPUFreq and RTC_HCTOSYS disabled. The standard RTC
+class suspend/resume timekeeping callbacks build when RTC_HCTOSYS
+is enabled on rtc0. That setting was not installed. Samsung's
+C2 path prepares the per-CPU PMU state before entering firmware
+and separately checks cluster and system idle prerequisites.
+The s2idle result qualifies wake and device recovery. Deep CPU
+power gating and frequency scaling still need qualification.
