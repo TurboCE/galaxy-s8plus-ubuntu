@@ -9161,3 +9161,30 @@ Wi-Fi and the default MAX98506 output. No temporary module
 options remained. A known-good inserted card is needed to
 distinguish media and socket faults from remaining signaling
 issues and qualify Ubuntu filesystem operations.
+
+## 2026-11-30 — OLED backlight packaging and stock GNOME controls
+
+The installed Ubuntu image already starts the native backlight
+service before the display manager. The mainline image builder
+previously imported the kernel modules without staging that
+service. It now checks the panel module release and registration
+parameters, resolves the dependency chain with kmod, and installs
+the service under graphical.target. Module trees without this
+driver still build without it. The offline Ubuntu unit verifier
+passed against the actual device module set and the packaged
+backlight core was included in the module dependency chain.
+
+Temporarily ran Ubuntu's packaged GNOME power service on the
+installed handset. Its standard brightness requests of 30 and 36
+percent produced native actual_brightness readbacks of 78 and 93.
+The standard ambient setting toggled and SensorProxy reported an
+ambient-light sensor. Restored the live handset's previous power
+service and ambient setting and verified Wi-Fi, the default bottom
+speaker, and the unchanged BOOT hash. This run does not verify
+the packaged daemon's automatic response to a controlled change
+in external illumination.
+
+The complete offline finalizer passed e2fsck and SHA-256 checks
+on the generated ext4 image. Readback from the image matched the
+backlight unit byte for byte and confirmed its graphical.target
+symlink. The new image was not flashed to the test handset.

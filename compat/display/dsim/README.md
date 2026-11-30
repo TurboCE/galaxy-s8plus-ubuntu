@@ -98,7 +98,9 @@ external module in the VPN2 kernel's own module directory. The
 `backlight.config` fragment enables the same core in a rebuilt
 kernel, where the external core is unnecessary.
 
-Place `g955n-dsim-backlight.ko` in the matching kernel's module tree,
+The mainline Ubuntu image builder enables the panel service when the
+reviewed `--mainline-modules` tree includes a matching backlight module.
+For an existing installation, place `g955n-dsim-backlight.ko` in the matching kernel's module tree,
 refresh its dependencies with `depmod`, and install
 `g955n-panel-backlight.service` in `/etc/systemd/system/`. Enable
 the service for graphical boot so the backlight exists when GNOME

@@ -3382,3 +3382,10 @@ standard udev camera paths for the reviewed camera stack.
 - Remove the four leading non-image rows from the front V4L2 buffers
   while retaining the validated DMA extent. Update the two Ubuntu
   camera clients for the corrected 1632×918 format.
+
+## 2026-11-30 — Stage the native OLED backlight on new 6.18 images
+
+- The mainline builder installs and enables the existing OLED
+  backlight service when the reviewed module tree contains the
+  matching panel driver and its dependencies. The normal packaged
+  GNOME power service can control the OLED on that configuration.

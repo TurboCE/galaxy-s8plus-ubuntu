@@ -270,6 +270,21 @@ def install_mainline_modules(root, source):
         else:
             candidate.rename(destination)
     subprocess.run(['chroot', str(root), '/usr/sbin/depmod', release], check=True, umask=0o022)
+    if any(destination.rglob('g955n-dsim-backlight.ko')):
+        modinfo = ['chroot', str(root), '/usr/sbin/modinfo', '-k', release]
+        module = 'g955n-dsim-backlight'
+        vermagic = subprocess.check_output([*modinfo, '-F', 'vermagic', module], text=True)
+        parameters = subprocess.check_output([*modinfo, '-F', 'parm', module], text=True)
+        modes = {line.split(':', 1)[0] for line in parameters.splitlines()}
+        if vermagic.split(maxsplit=1)[:1] != [release] or not {
+                'read_calibration', 'enable_backlight'} <= modes:
+            raise ValueError('Expected the matching SM-G955N OLED backlight module')
+        subprocess.run(['chroot', str(root), '/usr/sbin/modprobe', '--show-depends',
+                        '--set-version', release, module], check=True)
+        service = 'g955n-panel-backlight.service'
+        stage(root, 'etc/systemd/system/' + service,
+              (SOURCE / 'compat/display/dsim' / service).read_bytes())
+        link(root, 'etc/systemd/system/graphical.target.wants/' + service, Path('..') / service)
 
 
 def install_mainline_camera(root, release, firmware):

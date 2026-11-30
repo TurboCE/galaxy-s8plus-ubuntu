@@ -129,6 +129,48 @@ class MainlineRootfsTests(unittest.TestCase):
             depmod.assert_called_with(['chroot', str(root), '/usr/sbin/depmod', release],
                                       check=True, umask=0o022)
 
+    def test_backlight_service_requires_the_matching_panel_module(self):
+        release = '6.18.0-g955n-usb-r100-vpn2'
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory).resolve()
+            root = base / 'rootfs'
+            modules = base / release
+            for name in (
+                'kernel/drivers/gpu/drm/tiny/g955n-decon-handoff.ko',
+                'kernel/sound/soc/samsung/g955n-abox-speaker.ko',
+                'updates/g955n-panel/g955n-dsim-backlight.ko',
+                'modules.order',
+            ):
+                file = modules / name
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.touch()
+            service = 'g955n-panel-backlight.service'
+            unit_dir = root / 'etc/systemd/system'
+
+            with patch.object(hardware.subprocess, 'check_output', side_effect=[
+                f'{release} SMP\n', f'{release} SMP\n', f'{release} SMP\n',
+                'read_calibration:Verify panel calibration\n',
+            ]), patch.object(hardware.subprocess, 'run'):
+                with self.assertRaisesRegex(ValueError, 'OLED backlight module'):
+                    hardware.install_mainline_modules(root, modules)
+            self.assertFalse((unit_dir / service).exists())
+
+            def modinfo(command, **kwargs):
+                if 'parm' in command:
+                    return 'read_calibration:Verify panel calibration\nenable_backlight:Register panel\n'
+                return f'{release} SMP\n'
+
+            with patch.object(hardware.subprocess, 'check_output', side_effect=modinfo), \
+                 patch.object(hardware.subprocess, 'run') as commands:
+                hardware.install_mainline_modules(root, modules)
+                hardware.install_mainline_modules(root, modules)
+            self.assertIn('Before=display-manager.service', (unit_dir / service).read_text())
+            self.assertEqual((unit_dir / 'graphical.target.wants' / service).readlink(),
+                             Path('..') / service)
+            commands.assert_called_with(
+                ['chroot', str(root), '/usr/sbin/modprobe', '--show-depends',
+                 '--set-version', release, 'g955n-dsim-backlight'], check=True)
+
     def test_dual_camera_staging_checks_firmware_and_streaming_build(self):
         release = '6.18.0-g955n-usb-r100-vpn2'
         payload = b'a' * 228944
