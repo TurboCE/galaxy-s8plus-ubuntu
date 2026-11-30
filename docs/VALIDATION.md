@@ -9406,3 +9406,25 @@ and the lower speaker remained the default route.
 A complete 40 MiB BOOT readback matched the validated CPUFreq-capable
 image. No experimental ACPM plug-in activation or CPUFreq policy is
 installed at startup.
+
+### Native Exynos8895 temperature readings
+
+On the running SM-G955N, a read-only survey found the CPU and GPU/ISP TMU
+register blocks enabled. The nine calibrated channels returned live
+temperatures. The driver claims each register range once and exposes
+labeled readings through the Linux hwmon ABI. It does not write sensor
+configuration, thresholds, interrupt state or calibration.
+
+The hwmon trial preserved the previous kernel's 10,406 exported symbols,
+release string, DT and initramfs. It was installed via verified recovery
+using a full backup of the previous working BOOT. The module compiled
+with W=1. The desktop account read all nine values both through sysfs
+and with Ubuntu `sensors` before and after a 21.35-second RTC-woken
+s2idle on the same boot. GDM and Wi-Fi were available after resume.
+The installed module then loaded automatically on an ordinary reboot.
+All nine values were available again, GDM and Wi-Fi returned, and the
+Panfrost render node was present. The trial recovery timer was removed.
+
+This validates temperature measurement. Thermal trips and cooling policy
+remain open. The resume journal still included an FTS controller event and
+a BCM4361 optional transmit-capability blob lookup returning ENOENT.

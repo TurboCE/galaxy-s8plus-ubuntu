@@ -1,0 +1,2 @@
+# Standard hwmon interface for the SM-G955N Exynos8895 TMU.
+CONFIG_HWMON=y

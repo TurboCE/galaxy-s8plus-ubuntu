@@ -3437,3 +3437,12 @@ standard udev camera paths for the reviewed camera stack.
 - Verified the repaired filesystem offline and again after booting Ubuntu.
   Retained the tested CPUFreq-capable BOOT and verified its full readback.
   The experimental CPUFreq policy still requires explicit activation.
+
+## 2026-11-30 — Exynos8895 temperature monitoring
+
+- Added read-only Linux hwmon support for nine SM-G955N CPU, GPU and ISP
+  thermal probes. Both TMU blocks were already sampling before the driver
+  loaded. Readings use the individual sensor calibration fuse values.
+- Verified Ubuntu `sensors` before and after RTC-woken s2idle. Installed the
+  module on the verified 6.18 image and confirmed that the module loaded
+  automatically after a normal reboot.

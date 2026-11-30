@@ -83,3 +83,20 @@ verified rates. `scaling_setspeed` requests the transition and
 1053 MHz for suspend and can accept both rates after resume.
 Big-cluster control, wider frequency tables, automatic frequency
 selection, thermal cooling and deeper CPU idle remain under test.
+
+## Exynos8895 temperature monitor
+
+Merge `config/mainline618-hwmon.fragment` and build against that kernel
+with the command in the CPU DVFS section. The `g955n-tmu-hwmon.ko`
+module binds only on the Korean Galaxy S8+. It claims the two TMU
+register blocks and exposes nine calibrated CPU, GPU, and ISP probes via
+`/sys/class/hwmon` and Ubuntu's `sensors` command. It relies on the
+boot firmware's running TMU and reports unavailable readings when a
+block is disabled or the calibration is invalid. It has no dependency
+on loading the experimental ACPM DVFS firmware.
+
+For boot-time use with this kernel, install the built module in
+`/lib/modules/$(uname -r)/updates/`, run `depmod -a`, and add
+`g955n_tmu_hwmon` to a file in `/etc/modules-load.d/`. Remove the
+entry before restoring a kernel built without HWMON. This driver does
+not configure trips or cooling policy.
