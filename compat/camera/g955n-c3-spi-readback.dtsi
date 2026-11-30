@@ -4,6 +4,7 @@
 
 /* Opt-in SPI transport check, paired with the rear sensor cold diagnostic. */
 &{/soc@0/spi@109e0000} {
+	compatible = "samsung,exynos8895-camera-spi", "samsung,exynos850-spi";
 	cs-gpios = <&{/soc@0/pinctrl@10980000/gpc3-gpio-bank} 5 GPIO_ACTIVE_LOW>;
 	pinctrl-0 = <&{/soc@0/pinctrl@10980000/spi1-bus-pins}
 		     &{/soc@0/pinctrl@10980000/spi1-cs-pins}>;
@@ -12,7 +13,7 @@
 	rear_c3: companion@0 {
 		compatible = "samsung,sm-g955n-73c3";
 		reg = <0>;
-		spi-max-frequency = <1000000>;
+		spi-max-frequency = <8000000>;
 	};
 };
 

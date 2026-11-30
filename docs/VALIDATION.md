@@ -8696,3 +8696,30 @@ per row. The tail sentinel was intact, first-frame samples
 varied, and none exceeded 10 bits. The companion and sensor
 then stopped and powered down. The test did not publish a
 rear V4L2 device or capture compressed color video.
+
+
+## 2026-11-30 — C3 firmware transfer latency
+
+Batched the 32-byte SRAM write packets in groups of 32 while
+preserving an independent chip-select assertion per packet.
+The unchanged SPI driver took 31580 ms at nominal 1 MHz and
+31579 ms at nominal 8 MHz. With high-resolution timers
+disabled and HZ=250, its per-packet sleep consumed one tick.
+
+Proposal 0152 selects the existing bounded microsecond PIO
+wait only for the camera SPI compatible, preserving the
+Exynos850 fallback's register layout and divider. At nominal
+8 MHz the 228944-byte upload took 314 ms. The internal
+CRC remained 0xca772198 and the firmware signature changed
+from 0x00a0 to 0x10a1 with stream control still off.
+
+The earlier RAW10 capture trial returned automatically to
+TWRP and the restored Ubuntu BOOT matched its recorded hash.
+GDM and Wi-Fi returned, and the front camera captured two
+independent 18-frame V4L2 MMAP sequences on that BOOT.
+
+The fast SPI1 and pixel DMA trial repeated the 314 ms upload,
+matching CRC and firmware signature. It completed two VC0 DMA
+frames with zero DMA error status and confirmed the stop.
+The translated buffer held 1512 RAW10 rows at a 4032-byte
+stride with its trailing sentinel intact.

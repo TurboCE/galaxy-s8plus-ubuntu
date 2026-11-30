@@ -291,7 +291,8 @@ Include `g955n-c3-spi-readback.dtsi` in the isolated cold probe
 to add the companion SPI1 endpoint. The existing companion
 readback flag then checks the chip ID on SPI1 after I²C readback
 and before releasing the rails. SPI1 uses the stock GPC3-5 chip
-select and 1 MHz for the diagnostic.
+select and 8 MHz. Proposal 0152 gives this controller the existing
+bounded short-PIO wait while preserving its register layout and divider.
 
 For the SRAM test, build the rear module with
 `KCFLAGS=-DG955N_C3_SRAM`, include `firmware_class` if the loader is

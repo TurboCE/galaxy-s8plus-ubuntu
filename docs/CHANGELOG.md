@@ -3289,3 +3289,10 @@ repeated MMIO conflict in the recovery boot log. The build is opt-in via
 - Added an isolated VC0 capture trial with translated slot
   validation, bounded RAW10 extent checking and verified stop
   before buffer release.
+
+
+## 2026-11-30 — Reduce rear companion firmware upload delay
+
+- Batched independent SRAM writes and selected the short-PIO
+  wait only for the Exynos8895 camera SPI controller.
+- Checked firmware CRC and boot signature after the faster upload.

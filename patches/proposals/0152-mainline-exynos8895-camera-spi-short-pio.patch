@@ -1,0 +1,52 @@
+Subject: [PATCH] spi: s3c64xx: bound short Exynos8895 camera PIO waits
+
+Preserve the Exynos850 register layout and divider selected by the
+existing Exynos8895 fallback. The camera controller can use the
+existing bounded short-PIO wait for SRAM bursts whose calculated
+wire time is at most 50 microseconds. On kernels without high
+resolution timers this avoids one tick of sleep per burst.
+
+diff --git a/Documentation/devicetree/bindings/spi/samsung,spi.yaml b/Documentation/devicetree/bindings/spi/samsung,spi.yaml
+--- a/Documentation/devicetree/bindings/spi/samsung,spi.yaml
++++ b/Documentation/devicetree/bindings/spi/samsung,spi.yaml
+@@ -28,6 +28,7 @@
+       - items:
+           - enum:
+               - samsung,exynos8895-spi
++              - samsung,exynos8895-camera-spi
+               - samsung,exynosautov920-spi
+           - const: samsung,exynos850-spi
+       - const: samsung,exynos7-spi
+diff --git a/drivers/spi/spi-s3c64xx.c b/drivers/spi/spi-s3c64xx.c
+--- a/drivers/spi/spi-s3c64xx.c
++++ b/drivers/spi/spi-s3c64xx.c
+@@ -1580,6 +1580,19 @@
+ 	.quirks		= S3C64XX_SPI_QUIRK_CS_AUTO,
+ };
+ 
++static const struct s3c64xx_spi_port_config exynos8895_camera_spi_port_config = {
++	.fifo_depth	= 64,
++	.rx_fifomask	= S3C64XX_SPI_ST_RX_FIFO_RDY_V2,
++	.tx_fifomask	= S3C64XX_SPI_ST_TX_FIFO_RDY_V2,
++	.tx_st_done	= 25,
++	.clk_div	= 4,
++	.high_speed	= true,
++	.clk_from_cmu	= true,
++	.has_loopback	= true,
++	.quirks		= S3C64XX_SPI_QUIRK_CS_AUTO |
++			  S3C64XX_SPI_QUIRK_SHORT_PIO_DELAY,
++};
++
+ static const struct s3c64xx_spi_port_config exynos8895_usi8_spi_port_config = {
+ 	.fifo_depth	= 64,
+ 	.rx_fifomask	= S3C64XX_SPI_ST_RX_FIFO_RDY_V2,
+@@ -1665,6 +1678,9 @@
+ 	{ .compatible = "samsung,exynos8895-usi8-spi",
+ 			.data = &exynos8895_usi8_spi_port_config,
+ 	},
++	{ .compatible = "samsung,exynos8895-camera-spi",
++			.data = &exynos8895_camera_spi_port_config,
++	},
+ 	{ .compatible = "samsung,exynos850-spi",
+ 			.data = &exynos850_spi_port_config,
+ 	},

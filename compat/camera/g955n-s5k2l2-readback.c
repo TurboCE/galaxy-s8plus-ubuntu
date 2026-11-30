@@ -6,6 +6,7 @@
 #include <linux/firmware.h>
 #include <linux/gpio/consumer.h>
 #include <linux/i2c.h>
+#include <linux/ktime.h>
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/pinctrl/consumer.h>
@@ -34,6 +35,7 @@ MODULE_PARM_DESC(companion_link_probe, "Test the rear sensor stream through 73C3
 #define C3_FIRMWARE "samsung/companion_fw_2l2_3h1.bin"
 #define C3_FIRMWARE_BYTES 228944
 #define C3_SPI_PACKET_BYTES 32
+#define C3_SPI_BATCH_PACKETS 32
 #define C3_CRC_ENABLE 0x6c00
 #define C3_CRC_RESULT 0x6c0c
 #define C3_CRC_DONE 0x6c14
@@ -450,11 +452,58 @@ static int g955n_c3_start_firmware(struct spi_device *spi, struct i2c_client *co
 	return !stream && attempt < 20 ? 0 : -EIO;
 }
 
+static int g955n_c3_upload(struct spi_device *spi, const struct firmware *firmware)
+{
+	struct spi_transfer *transfers;
+	u8 *packets;
+	size_t offset = 0;
+	ktime_t started;
+	int ret = -ENOMEM;
+
+	transfers = kcalloc(C3_SPI_BATCH_PACKETS, sizeof(*transfers), GFP_KERNEL);
+	packets = kmalloc_array(C3_SPI_BATCH_PACKETS, C3_SPI_PACKET_BYTES, GFP_KERNEL);
+	if (!transfers || !packets)
+		goto free;
+
+	started = ktime_get();
+	while (offset < firmware->size) {
+		struct spi_message message;
+		unsigned int index;
+
+		spi_message_init(&message);
+		for (index = 0; index < C3_SPI_BATCH_PACKETS && offset < firmware->size; index++) {
+			size_t count = min_t(size_t, firmware->size - offset,
+					     C3_SPI_PACKET_BYTES - 3);
+			u8 *packet = packets + index * C3_SPI_PACKET_BYTES;
+			struct spi_transfer *transfer = &transfers[index];
+
+			packet[0] = 0x02;
+			put_unaligned_be16(0x6f12, packet + 1);
+			memcpy(packet + 3, firmware->data + offset, count);
+			offset += count;
+			transfer->tx_buf = packet;
+			transfer->len = count + 3;
+			/* Each SRAM write begins with a fresh chip-select assertion. */
+			transfer->cs_change = index + 1 < C3_SPI_BATCH_PACKETS &&
+					      offset < firmware->size;
+			spi_message_add_tail(transfer, &message);
+		}
+		ret = spi_sync(spi, &message);
+		if (ret)
+			goto free;
+	}
+	dev_info(&spi->dev, "rear companion uploaded %zu bytes to SRAM in %lld ms\n",
+		 offset, ktime_ms_delta(ktime_get(), started));
+free:
+	kfree(packets);
+	kfree(transfers);
+	return ret;
+}
+
 static int g955n_c3_verify_firmware(struct spi_device *spi, struct i2c_client *companion)
 {
 	const struct firmware *firmware;
 	u32 length, expected, actual;
-	size_t offset;
 	u8 *packet;
 	int ret;
 
@@ -486,18 +535,9 @@ static int g955n_c3_verify_firmware(struct spi_device *spi, struct i2c_client *c
 		ret = g955n_c3_spi_write(spi, packet, 0x642a, 0);
 	if (ret)
 		goto free;
-	for (offset = 0; offset < firmware->size;) {
-		size_t count = min_t(size_t, firmware->size - offset, C3_SPI_PACKET_BYTES - 3);
-
-		packet[0] = 0x02;
-		put_unaligned_be16(0x6f12, packet + 1);
-		memcpy(packet + 3, firmware->data + offset, count);
-		ret = spi_write(spi, packet, count + 3);
-		if (ret)
-			goto free;
-		offset += count;
-	}
-	dev_info(&spi->dev, "rear companion uploaded %zu bytes to SRAM\n", offset);
+	ret = g955n_c3_upload(spi, firmware);
+	if (ret)
+		goto free;
 	ret = g955n_c3_sram_crc(spi, packet, length, &actual);
 	if (!ret) {
 		dev_info(&spi->dev, "rear companion SRAM CRC=%08x expected=%08x\n",
