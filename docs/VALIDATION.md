@@ -9876,3 +9876,46 @@ The BOOT verifier scanned 213 locally retained Android boot images.
 It accepted 211, rejected the one known legacy lens topology, and
 rejected the separate known multiple-owner CAM0 image. The full
 BOOT rollback suite also passed all seven tests.
+
+
+### Recover the Ubuntu baseline and qualify the guarded AK7371 receiver
+
+Reconnected to verified SM-G955N TWRP. EFS and PARAM already differed
+from the original trial snapshot, so captured and verified fresh
+protected partition backups. Restored only BOOT and verified that
+the protected partitions matched the fresh snapshot after the write.
+Restored the original camera receiver on disk, then rebooted because
+this kernel does not implement module removal. GDM, the DSI connector,
+Wi-Fi, PipeWire and the default PCM 0 bottom speaker returned.
+Both cameras delivered twelve YUY2 frames through desktop PipeWire.
+
+The guarded DT and corrected media graph booted without the earlier
+NULL dereference. The AK7371 exposed focus_absolute 0 to 511 as a
+V4L2 lens subdevice and accepted positions 120, 160 and 120. The
+media controller showed the rear sensor, lens and immutable sensor
+to capture link.
+
+The first receiver module used a configuration without external VB2
+support. The corrected build preserved dependency on the installed
+videobuf2-common, videobuf2-v4l2 and videobuf2-vmalloc modules. The
+lens-compatible match is now restricted to the streaming build.
+With a lens subdevice in the graph, udev numbered the rear capture
+link with index1. The PipeWire camera provider now resolves a
+streaming V4L2 capture node by VIDIOC_QUERYCAP platform bus identity
+on each capture start. Its Ubuntu build passed with -Werror.
+
+After 18.79 seconds of RTC-woken s2idle on the same boot, both
+PipeWire cameras delivered twelve YUY2 frames. The rear client
+continued to receive frames while the lens accepted positions 120,
+160 and 120. CAM0 returned to runtime suspend after each camera
+closed. The journal showed no repeat of the lens-related fault
+or I2C failure. Wi-Fi obtained HTTP 200 from the Noble archive,
+the DSI connector and default bottom speaker remained available
+and a simulated apt upgrade found no pending transactions.
+No package upgrade was performed. Removed the timed trial return
+and verified a complete 40 MiB backup of the retained BOOT.
+
+Rear luma in this scene remained at 28–29. Successful focus commands
+and capture establish the control path. Optical focus, automatic
+focus, visible illumination, iris and flash strobe still require
+their own tests.

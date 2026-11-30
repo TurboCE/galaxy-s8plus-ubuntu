@@ -1712,7 +1712,9 @@ static void g955n_csis1_video_remove(struct platform_device *pdev)
 static const struct of_device_id g955n_csis1_video_match[] = {
 	{ .compatible = "samsung,sm-g955n-csis1" },
 	{ .compatible = "samsung,sm-g955n-csis0" },
+#ifdef G955N_CSIS1_STREAMING
 	{ .compatible = "samsung,sm-g955n-csis0-lens" },
+#endif
 	{ }
 };
 

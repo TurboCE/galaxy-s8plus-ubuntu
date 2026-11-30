@@ -3540,3 +3540,12 @@ standard udev camera paths for the reviewed camera stack.
   and provide an opt-in SM-G955N rear lens topology. The first trial
   found a missing media device on the receiver. The corrected
   graph registration builds with the retained ARM64 module ABI.
+
+
+## 2026-12-01 — retain native rear lens control with working video
+
+- Restored the preceding BOOT and receiver module, then verified the
+  corrected lens topology on the SM-G955N.
+- Require VB2 streaming for the lens-aware receiver and resolve
+  PipeWire capture nodes by platform bus identity. Verified both
+  cameras and rear focus commands after RTC wake.

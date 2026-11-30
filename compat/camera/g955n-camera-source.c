@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 /* Publish color frames from the SM-G955N raw cameras on demand. */
 #include <errno.h>
+#include <fcntl.h>
+#include <glob.h>
 #include <gst/app/gstappsink.h>
 #include <gst/gst.h>
 #include <gst/video/video.h>
+#include <linux/videodev2.h>
 #include <pipewire/pipewire.h>
 #include <signal.h>
 #include <spa/param/video/format-utils.h>
@@ -11,6 +14,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
+#include <unistd.h>
 
 #define OUTPUT_WIDTH 640
 #define OUTPUT_FPS 8
@@ -20,6 +25,8 @@ struct camera {
 	struct spa_source *timer;
 	struct pw_stream *stream;
 	GstElement *pipeline;
+	GstElement *source;
+	const char *bus_info;
 	GstAppSink *sink;
 	GstBus *bus;
 	GstSample *sample;
@@ -103,6 +110,40 @@ static void tick(void *data, uint64_t expirations)
 		pw_stream_trigger_process(camera->stream);
 }
 
+static gchar *find_capture_device(const char *bus_info)
+{
+	glob_t paths = {};
+	gchar *device = NULL;
+
+	if (!glob("/dev/video[0-9]*", 0, NULL, &paths)) {
+		for (size_t i = 0; i < paths.gl_pathc; i++) {
+			struct v4l2_capability cap = {};
+			uint32_t caps;
+			int fd, ret;
+
+			fd = open(paths.gl_pathv[i], O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+			if (fd < 0)
+				continue;
+			do {
+				ret = ioctl(fd, VIDIOC_QUERYCAP, &cap);
+			} while (ret == -1 && errno == EINTR);
+			close(fd);
+			if (ret || strncmp((const char *)cap.bus_info, bus_info,
+					   sizeof(cap.bus_info)))
+				continue;
+			caps = (cap.capabilities & V4L2_CAP_DEVICE_CAPS) ?
+				cap.device_caps : cap.capabilities;
+			if ((caps & (V4L2_CAP_VIDEO_CAPTURE | V4L2_CAP_STREAMING)) ==
+			    (V4L2_CAP_VIDEO_CAPTURE | V4L2_CAP_STREAMING)) {
+				device = g_strdup(paths.gl_pathv[i]);
+				break;
+			}
+		}
+	}
+	globfree(&paths);
+	return device;
+}
+
 static void stream_state(void *data, enum pw_stream_state old,
 			 enum pw_stream_state state, const char *error)
 {
@@ -116,6 +157,14 @@ static void stream_state(void *data, enum pw_stream_state old,
 		g_clear_pointer(&camera->sample, gst_sample_unref);
 	}
 	if (state == PW_STREAM_STATE_STREAMING) {
+		g_autofree gchar *device = find_capture_device(camera->bus_info);
+
+		if (!device) {
+			pw_stream_set_error(camera->stream, -ENODEV,
+					    "No streaming camera on %s", camera->bus_info);
+			return;
+		}
+		g_object_set(camera->source, "device", device, NULL);
 		if (gst_element_set_state(camera->pipeline, GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE) {
 			pw_stream_set_error(camera->stream, -EIO, "Camera capture could not start");
 			return;
@@ -174,7 +223,7 @@ int main(int argc, char **argv)
 {
 	struct camera camera = {};
 	struct pw_loop *loop;
-	const char *description, *device, *name;
+	const char *description, *name;
 	int width, height, status = EXIT_FAILURE;
 	GError *error = NULL;
 	gchar *pipeline;
@@ -189,14 +238,14 @@ int main(int argc, char **argv)
 	if (!strcmp(argv[1], "front")) {
 		name = "g955n.camera.front";
 		description = "SM-G955N Front Camera";
-		device = "/dev/v4l/by-path/platform-12cb0000.csis-video-index0";
+		camera.bus_info = "platform:12cb0000.csis";
 		width = 1632;
 		height = 918;
 		camera.height = 360;
 	} else {
 		name = "g955n.camera.rear";
 		description = "SM-G955N Rear Camera";
-		device = "/dev/v4l/by-path/platform-12ca0000.csis-video-index0";
+		camera.bus_info = "platform:12ca0000.csis";
 		width = 2016;
 		height = 1512;
 		camera.height = 480;
@@ -205,10 +254,10 @@ int main(int argc, char **argv)
 	gst_init(NULL, NULL);
 	pw_init(NULL, NULL);
 	pipeline = g_strdup_printf(
-		"v4l2src device=%s io-mode=mmap ! video/x-bayer,format=bggr10le,width=%d,height=%d "
+		"v4l2src name=capture io-mode=mmap ! video/x-bayer,format=bggr10le,width=%d,height=%d "
 		"! bayer2rgb ! videoscale ! videoconvert ! video/x-raw,format=YUY2,width=%u,height=%u "
 		"! appsink name=frames max-buffers=1 drop=true sync=false wait-on-eos=false",
-		device, width, height, OUTPUT_WIDTH, camera.height);
+		width, height, OUTPUT_WIDTH, camera.height);
 	camera.pipeline = gst_parse_launch(pipeline, &error);
 	g_free(pipeline);
 	if (error) {
@@ -216,6 +265,7 @@ int main(int argc, char **argv)
 		g_error_free(error);
 		goto cleanup;
 	}
+	camera.source = gst_bin_get_by_name(GST_BIN(camera.pipeline), "capture");
 	camera.sink = GST_APP_SINK(gst_bin_get_by_name(GST_BIN(camera.pipeline), "frames"));
 	camera.bus = gst_element_get_bus(camera.pipeline);
 
@@ -259,6 +309,8 @@ cleanup:
 		gst_element_set_state(camera.pipeline, GST_STATE_NULL);
 		gst_object_unref(camera.pipeline);
 	}
+	if (camera.source)
+		gst_object_unref(camera.source);
 	if (camera.bus)
 		gst_object_unref(camera.bus);
 	if (camera.sink)

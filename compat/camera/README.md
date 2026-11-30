@@ -397,9 +397,11 @@ same configuration.
 
 An opt-in `g955n-rear-ak7371.dtsi` fragment connects the Korean board's
 AK7371 to the rear V4L2 sensor. Apply proposal 0155, build with
-`CONFIG_VIDEO_AK7375=m` and `CONFIG_VIDEO_V4L2_SUBDEV_API=y`, and use
-the CSIS receiver with media device registration. The fragment
-uses the lens-aware CSIS0 compatible without a legacy fallback.
+`CONFIG_VIDEO_AK7375=m` and `CONFIG_VIDEO_V4L2_SUBDEV_API=y`. Build
+the CSIS receiver with media device registration and both
+`CONFIG_VIDEOBUF2_V4L2` and `CONFIG_VIDEOBUF2_VMALLOC` enabled.
+The fragment uses the lens-aware CSIS0 compatible without a
+legacy fallback. The receiver matches it only with VB2 streaming.
 Older receiver modules cannot bind that topology, and BOOT
 preflight rejects a lens topology that still allows the legacy
 receiver to bind. Stage the lens and updated receiver modules
@@ -418,9 +420,11 @@ on the handset.
 On Ubuntu 24.04, the standard WirePlumber V4L2 monitor discovers both
 receivers but cannot negotiate their 10-bit Bayer output. The optional
 `g955n-camera-source` adapter publishes named front and rear YUY2 sources
-using GStreamer's Bayer conversion. It opens the V4L2 device when a
-client starts capture and closes it when the last client stops. The
-hardware still allows one camera stream at a time. Both stable V4L2
+using GStreamer's Bayer conversion. When a client starts capture it
+finds the streaming V4L2 node by the receiver's platform bus identity,
+then opens it until the last client stops. Adding a lens can change the
+video index within the receiver. The hardware allows one camera
+stream at a time. Both stable V4L2
 paths remain available for diagnostics and the Wayland preview launchers.
 
 Build the adapter for AArch64 with `compat/camera/build-source.sh OUTPUT`
