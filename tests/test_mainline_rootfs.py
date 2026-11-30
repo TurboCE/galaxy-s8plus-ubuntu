@@ -28,6 +28,10 @@ class MainlineRootfsTests(unittest.TestCase):
             self.assertTrue((units / 'sockets.target.wants/g955n-gnss-mainline.socket').exists())
             self.assertFalse((units / 'sockets.target.wants/g955n-gnss.socket').exists())
             self.assertTrue((root / 'usr/local/lib/g955n-gnss/serve-mainline.py').is_file())
+            lto = units / 'g955n-gnss-lto-mainline.service'
+            self.assertIn('lto.py --mainline', lto.read_text())
+            self.assertIn(lto.name, (units / 'g955n-gnss-mainline@.service').read_text())
+            self.assertFalse((units / 'g955n-gnss-lto.service').exists())
             profile = root / 'etc/geoclue/conf.d/80-g955n-location.conf'
             self.assertIn('nmea-socket=/run/g955n-gnss/nmea.sock', profile.read_text())
 

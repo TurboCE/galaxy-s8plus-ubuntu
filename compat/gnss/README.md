@@ -48,6 +48,14 @@ configuration, uses HTTPS, and checks size, age and integrity before caching.
 The GNSS helper uses the GPS XTRA extension to pass the checked download to
 the receiver.
 
+On Linux 6.18, socket activation requests
+`g955n-gnss-lto-mainline.service`. This helper reads the stock
+configuration through the running hub's read-only Android mount
+and stores the response in the Ubuntu cache. It reuses a cache
+downloaded within 24 hours if the data, source and integrity
+checks still pass. The GNSS relay remains network isolated and
+can start if a refresh fails.
+
 For deployment, install the reviewed client as
 `/usr/local/lib/g955n-gnss/hal-probe` and its Python support files alongside
 it. Install `run-probe.py` there as `run_probe.py` for the service import.
@@ -55,8 +63,7 @@ Place the socket, template and assistance units in `/etc/systemd/system`
 and install `80-g955n-location.conf` in GeoClue's `conf.d` directory. Use
 `g955n-gnss-mainline.socket` on Linux 6.18 with `g955n.bcm4773=1` on the
 kernel command line. The Samsung 4.4 setup uses `g955n-gnss.socket`, the
-BSP preparation service and the legacy LTO download unit. The Linux 6.18
-relay can read a valid existing LTO cache and currently does not refresh it.
+BSP preparation service and the legacy LTO download unit.
 Use GNOME's Location Services setting to control desktop location access.
 
 For an offline image, pass the reviewed private ARM64 client as

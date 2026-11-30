@@ -3314,3 +3314,10 @@ using the same standard Wayland preview path as the front camera.
 Installed the shared CAM0 image with the S2MPB02 rear-rail
 driver and the front and rear Wayland launchers. Verified
 both cameras on the normal boot and after an RTC wake.
+
+## 2026-11-30 — Refresh Broadcom GNSS orbit assistance on Linux 6.18
+
+Start the restricted LTO downloader on GNSS socket activation.
+Use the stock read-only GPS configuration in the BCM4773 hub's
+mount namespace and keep assistance downloads outside the vendor
+GNSS processes.

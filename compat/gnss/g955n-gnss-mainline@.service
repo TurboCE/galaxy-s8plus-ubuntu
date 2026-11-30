@@ -3,8 +3,8 @@ Description=SM-G955N GNSS acquisition through the Linux 6.18 hub
 ConditionKernelVersion=6.18.*-g955n-*
 ConditionKernelCommandLine=g955n.bcm4773=1
 BindsTo=g955n-location-hub-mainline.service
-Wants=g955n-gnss-assist.service
-After=g955n-location-hub-mainline.service g955n-gnss-assist.service
+Wants=g955n-gnss-assist.service g955n-gnss-lto-mainline.service
+After=g955n-location-hub-mainline.service g955n-gnss-assist.service g955n-gnss-lto-mainline.service
 
 [Service]
 ExecStart=/usr/bin/python3 /usr/local/lib/g955n-gnss/serve-mainline.py

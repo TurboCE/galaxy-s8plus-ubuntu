@@ -8804,3 +8804,25 @@ connected. A subsequent scan returned ten networks and
 logged no new kernel errors. Retained the dual-camera BOOT
 after the tests, recorded its full hash, and removed the
 temporary recovery timer. Both V4L2 nodes remained available.
+
+## 2026-11-30 — Live Linux 6.18 GNSS orbit assistance
+
+Installed the mainline LTO unit and helper with backups of
+the replaced files. GeoClue's socket request triggered a
+verified HTTPS refresh. A second request reused the fresh
+cache. The handset's GPS HAL returned success for UTC,
+coarse location and the 119431-byte XTRA injection.
+
+The direct socket acquisition emitted no NMEA records. A
+separate request using GeoClue's desktop demo returned the
+coarse network estimate and the relay counted 290 NMEA
+sentences. Both acquisitions returned -1 from the vendor stop
+call. No satellite report or location fix was received in
+these indoor tests. No coordinates or vendor data were
+recorded in the repository.
+
+The earlier Wi-Fi scan refusal on s2idle resume coincided
+with DHCP scanning suppression in brcmfmac. NetworkManager
+obtained a new lease and activated the link six seconds
+after wake. A subsequent scan worked without changes to
+DHCP, Wi-Fi power management or logging.

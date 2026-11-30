@@ -8,6 +8,8 @@ import os
 from pathlib import Path
 import re
 import stat
+import subprocess
+import sys
 import tempfile
 import time
 import urllib.parse
@@ -47,7 +49,7 @@ def valid_metadata(metadata, data, config, now):
             0 <= now - metadata.get('modified_at', 0) < VALIDITY)
 
 
-def read_cache():
+def read_cache(config_path=CONFIG):
     try:
         for path in (CACHE, CACHE / 'metadata.json', CACHE / 'lto.dat'):
             info = path.lstat()
@@ -57,7 +59,7 @@ def read_cache():
                 raise RuntimeError('Assistance cache exceeds size limit')
             if path.name == 'metadata.json' and info.st_size > 16384:
                 raise RuntimeError('Assistance metadata exceeds size limit')
-        raw = CONFIG.read_bytes()
+        raw = config_path.read_bytes()
         data = (CACHE / 'lto.dat').read_bytes()
         metadata = json.loads((CACHE / 'metadata.json').read_text())
         if valid_metadata(metadata, data, raw, time.time()):
@@ -67,21 +69,43 @@ def read_cache():
     return None
 
 
-def fetch():
+def mainline_config():
+    pid = subprocess.check_output(
+        ['systemctl', 'show', '-p', 'MainPID', '--value', 'g955n-location-hub-mainline.service'],
+        text=True, timeout=3,
+    ).strip()
+    if not pid.isdecimal() or int(pid) < 2:
+        raise RuntimeError('BCM4773 location hub is not running')
+    process = Path('/proc') / pid
+    if os.readlink(process / 'exe') != '/android/system/vendor/bin/hw/lhd':
+        raise RuntimeError('Unexpected BCM4773 location hub executable')
+    path = process / 'root' / CONFIG.relative_to('/')
+    if not os.statvfs(path).f_flag & os.ST_RDONLY:
+        raise RuntimeError('Stock GNSS configuration requires a read-only mount')
+    return path
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def fetch(config_path=CONFIG):
     if os.geteuid() != 0:
         raise RuntimeError('Cache preparation requires the authorized system account')
-    config = CONFIG.read_bytes()
-    if read_cache() is not None:
+    config = config_path.read_bytes()
+    if read_cache(config_path) is not None:
         print('GNSS assistance cache is fresh')
         return
     CACHE.mkdir(mode=0o700, exist_ok=True)
     info = CACHE.lstat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o077:
         raise RuntimeError('Unexpected assistance cache directory')
+    opener = urllib.request.build_opener(NoRedirect())
     for url in sources(config):
         try:
             request = urllib.request.Request(url, headers={'User-Agent': 'SM-G955N-Ubuntu-GNSS/1'})
-            with urllib.request.urlopen(request, timeout=4) as response:
+            with opener.open(request, timeout=4) as response:
                 if response.status != 200 or response.url != url:
                     raise RuntimeError('Unexpected assistance response')
                 modified = email.utils.parsedate_to_datetime(response.headers['Last-Modified']).timestamp()
@@ -113,7 +137,12 @@ def fetch():
 
 if __name__ == '__main__':
     try:
-        fetch()
-    except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
+        if sys.argv[1:] == ['--mainline']:
+            fetch(mainline_config())
+        elif not sys.argv[1:]:
+            fetch()
+        else:
+            raise SystemExit('Usage: lto.py [--mainline]')
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError, subprocess.SubprocessError) as error:
         print('GNSS assistance refresh unavailable; standalone remains available (' + type(error).__name__ + ')')
         raise SystemExit(2)
