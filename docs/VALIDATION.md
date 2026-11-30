@@ -9608,3 +9608,34 @@ capture completed with 132,096 frames captured. The fresh full
 BOOT backup matched the readback. These boots qualify the current
 configuration but do not prove that the underlying intermittent
 DPU1 fault has been eliminated.
+
+### Stock GNOME and native OLED brightness transitions
+
+Built the revised DSIM module with the installed backlight-core
+exports and W=1. Saved the previous module and GNOME drop-in,
+installed the new module, and removed the experimental GNOME
+power override. The preflight matched the full retained BOOT hash.
+The module and display service loaded after an ordinary reboot.
+The running power executable was Ubuntu's /usr/libexec/gsd-power.
+
+The GNOME brightness D-Bus property moved the panel from level 103
+to 166 through 115, 128, 140, 153 and 166. The return from 166
+to 103 passed through 154, 141, 129, 116 and 103. At each step
+the driver checked the calibrated panel registers. Both sequences
+repeated after a 21.25-second RTC-woken s2idle on the same boot.
+The packaged GNOME ambient toggle and the SensorProxy ambient
+connection remained available. The test restored the original
+brightness and toggle. Controlled external light response and
+physical luminance remain unverified.
+
+Wi-Fi was associated at 5745 MHz. An HTTPS GET of the Ubuntu Noble
+InRelease file bound to wlp1s0 returned 200. The scan received 13
+access points on 2.4 GHz and three on 5 GHz. The configured Wi-Fi
+network was available on 5 GHz only during this check, leaving
+2.4 GHz association and traffic verification open. The Mac's
+CoreBluetooth test client remained unauthorized for peer traffic.
+
+After resume the Panfrost render node and bottom-speaker default
+route remained available. Concurrent silent playback and microphone
+capture through PipeWire recorded 133,120 frames. The BOOT image
+was unchanged by the backlight installation.

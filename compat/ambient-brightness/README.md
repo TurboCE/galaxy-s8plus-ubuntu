@@ -1,5 +1,10 @@
 # SM-G955N automatic brightness
 
+The native DSIM backlight driver now ramps large requests through the
+standard Linux backlight class. Use the packaged GNOME power service
+with that driver. This directory documents the earlier optional userspace
+ramp for images that still use the older backlight driver.
+
 GNOME Settings uses `ambient-enabled` from the standard
 `org.gnome.settings-daemon.plugins.power` schema. SensorProxy supplies
 calibrated SSP lux samples. The power plugin keeps the normal session, display

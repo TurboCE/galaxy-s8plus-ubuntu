@@ -89,8 +89,13 @@ are active. It registers `/sys/class/backlight/g955n-panel` and
 keeps the bootloader's initial OLED configuration. The driver
 caches all 74 gamma rows, estimates the initial slider position
 from the inherited AOR, and validates all eight registers before
-reporting an applied update. DECON continues to own display
-blanking and the backlight defers writes during system suspend.
+reporting an applied update. Changes greater than 12 backlight units
+use up to five synchronous panel updates, spaced by approximately
+one frame. The Linux class reports the last verified level throughout
+the transition. Stock GNOME can use the normal brightness setting
+and SensorProxy without the experimental power-daemon replacement.
+DECON continues to own display blanking and the backlight defers
+writes during system suspend.
 
 The running VPN2 kernel had the Linux 6.18 backlight core disabled.
 The live test used the matching upstream backlight core as an

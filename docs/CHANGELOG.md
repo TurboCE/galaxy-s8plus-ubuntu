@@ -3497,3 +3497,12 @@ standard udev camera paths for the reviewed camera stack.
   removed. Verified a subsequent ordinary reboot and RTC resume.
   Enabled the tested delayed CPUFreq activation and saved a fresh
   complete BOOT backup.
+
+## 2026-11-30 — use stock GNOME power with native OLED ramping
+
+- Large standard backlight requests now move through verified panel
+  levels without a replacement GNOME power executable. Installed the
+  matching module and confirmed the packaged power service after
+  reboot and s2idle.
+- Verified Wi-Fi HTTPS at 5745 MHz and counted live access-point
+  scan results from both bands.

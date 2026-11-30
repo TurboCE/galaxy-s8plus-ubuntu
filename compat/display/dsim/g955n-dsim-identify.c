@@ -530,14 +530,35 @@ static int g955n_backlight_apply(unsigned int level)
 
 static int g955n_backlight_update(struct backlight_device *device)
 {
+	int target = device->props.brightness;
+	int initial, delta, steps, step;
 	int ret = 0;
 
 	mutex_lock(&g955n_backlight_lock);
 	/* DECON owns display blanking. Avoid DSI transactions during sleep. */
-	if (g955n_backlight.suspended)
+	if (g955n_backlight.suspended) {
 		ret = -EAGAIN;
-	else if (!backlight_is_blank(device) && device->props.brightness != g955n_backlight.level)
-		ret = g955n_backlight_apply(device->props.brightness);
+		goto unlock;
+	}
+	if (backlight_is_blank(device))
+		goto unlock;
+
+	initial = g955n_backlight.level;
+	delta = target - initial;
+	if (!delta)
+		goto unlock;
+
+	/* Bound the delay of a synchronous update to the normal backlight ABI. */
+	steps = min(DIV_ROUND_UP(abs(delta), 12), 5);
+	for (step = 1; step <= steps; step++) {
+		ret = g955n_backlight_apply(initial + delta * step / steps);
+		if (ret)
+			break;
+		if (step < steps)
+			usleep_range(16000, 18000);
+	}
+
+unlock:
 	mutex_unlock(&g955n_backlight_lock);
 	return ret;
 }
