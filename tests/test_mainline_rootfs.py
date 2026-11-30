@@ -63,6 +63,11 @@ class MainlineRootfsTests(unittest.TestCase):
                 hardware.install_mainline618(root)
                 hardware.install_mainline618(root)
 
+            firmware = root / 'usr/lib/firmware/brcm'
+            for extension in ('bin', 'txt', 'clm_blob'):
+                alias = firmware / f'brcmfmac4361b0-pcie.samsung,dream2lteks.{extension}'
+                self.assertEqual(alias.readlink(), Path(f'brcmfmac4361b0-pcie.{extension}'))
+                self.assertTrue(alias.is_file())
             self.assertFalse((root / hardware.WIREPLUMBER).is_symlink())
             self.assertFalse((units / 'sleep.target').is_symlink())
             self.assertFalse((units / 'suspend.target').is_symlink())

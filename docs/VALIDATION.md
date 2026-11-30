@@ -9061,3 +9061,21 @@ kernel logged s2idle entry and RTC wake IRQ 48 about 22 seconds
 later. Both cameras streamed after resume and released the
 CAM0 runtime power reference. Wi-Fi reconnected. The kernel
 reported one scan suppression during Wi-Fi recovery.
+
+## 2026-11-30 — Board Wi-Fi firmware resolution and resume
+
+The brcmfmac board-name lookup previously failed before falling
+back to the same board's verified B0 image. The native rootfs
+stager and the handset provisioner now resolve the device-tree
+name to the verified firmware, NVRAM and CLM files. No firmware
+contents changed. After normal reboot and RTC-woken s2idle,
+firmware FWID 01-84d145b5 was active and the board-name lookup
+failure was absent. The Ubuntu Noble index downloaded with
+HTTP 200 over the Wi-Fi interface before and after resume.
+
+The optional TXCAP lookup still reports ENOENT. The stock
+inventory has no matching blob. Scan suppression status 4
+corresponds to the brcmfmac DHCP critical-protocol guard.
+NetworkManager began DHCP 2.24 seconds before the resume
+scan message and recorded a lease within 0.22 seconds of it.
+The WLAN remained connected. The driver guard was retained.

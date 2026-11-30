@@ -3370,3 +3370,9 @@ standard udev camera paths for the reviewed camera stack.
 - Verified both PipeWire streams and CAM0 idle power after a normal
   reboot and RTC-woken suspend. Rear optical quality still needs a
   known lit scene. Retained the verified raw-output module on the device.
+
+## 2026-11-30 — Resolve SM-G955N board Wi-Fi firmware names
+
+- Added the board-specific BCM4361 names for the already verified
+  firmware, NVRAM and CLM data. Verified automatic Wi-Fi reconnection
+  and an Ubuntu repository request after reboot and RTC resume.

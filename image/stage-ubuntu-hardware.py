@@ -197,6 +197,9 @@ def install_mainline618(root):
         (bluetooth, 'BCM.samsung,dream2lteks.hcd'),
     ):
         stage(root, firmware_dir / name, source_file.read_bytes())
+        if name.startswith('brcmfmac4361b0-pcie.'):
+            prefix, extension = name.rsplit('.', 1)
+            link(root, firmware_dir / f'{prefix}.samsung,dream2lteks.{extension}', Path(name))
 
     unit_dir = Path('etc/systemd/system')
     for source_file, target, mode in (

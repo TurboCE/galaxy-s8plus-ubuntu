@@ -23,6 +23,13 @@ while [ "$#" -gt 0 ]; do
         echo "Existing firmware differs: $destination" >&2
         exit 1
     fi
+    alias=$firmware_dir/$prefix.samsung,dream2lteks.$2
+    if [ -e "$alias" ] || [ -L "$alias" ]; then
+        if ! cmp -s "$source_file" "$alias"; then
+            echo "Existing board firmware differs: $alias" >&2
+            exit 1
+        fi
+    fi
     shift 2
 done
 
@@ -39,6 +46,10 @@ while [ "$#" -gt 0 ]; do
         install -m 0644 "$source_file" "$staging/$filename"
         cmp -s "$source_file" "$staging/$filename"
         mv -fT -- "$staging/$filename" "$firmware_dir/$filename"
+    fi
+    alias=$firmware_dir/$prefix.samsung,dream2lteks.$2
+    if [ ! -e "$alias" ]; then
+        ln -s -- "$filename" "$alias"
     fi
     shift 2
 done
