@@ -393,6 +393,23 @@ the receiver service and both desktop launchers. With
 GStreamer plugins. Keep the BOOT and root filesystem from the
 same configuration.
 
+### Rear lens qualification
+
+An opt-in `g955n-rear-ak7371.dtsi` fragment connects the Korean board's
+AK7371 to the rear V4L2 sensor. Apply proposal 0155, build with
+`CONFIG_VIDEO_AK7375=m` and `CONFIG_VIDEO_V4L2_SUBDEV_API=y`, and use
+the CSIS receiver with media device registration. Stage the lens
+module and make its OF modalias discoverable before booting the
+fragment. The rear camera's async sensor notifier waits for the
+linked lens before registering the capture node.
+
+The lens subdevice provides `V4L2_CID_FOCUS_ABSOLUTE`.
+Verify the device and supplies with small moves before broader
+optical testing. This interface provides manual positions.
+It does not implement an autofocus algorithm. Keep the fragment
+out of the working BOOT until the corrected graph is verified
+on the handset.
+
 ## Color cameras for PipeWire applications
 
 On Ubuntu 24.04, the standard WirePlumber V4L2 monitor discovers both

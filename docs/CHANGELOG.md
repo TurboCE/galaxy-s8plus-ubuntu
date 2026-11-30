@@ -3532,3 +3532,11 @@ standard udev camera paths for the reviewed camera stack.
 - Reapply sensing on FTS8CD56 reset when an input consumer already
   holds the device. Verified that an open evdev file stayed active
   through RTC-woken s2idle on the retained build.
+
+
+## 2026-11-30 — prepare the AK7371 rear lens trial
+
+- Add the AK7371 register and power handling to the V4L2 lens driver,
+  and provide an opt-in SM-G955N rear lens topology. The first trial
+  found a missing media device on the receiver. The corrected
+  graph registration builds with the retained ARM64 module ABI.

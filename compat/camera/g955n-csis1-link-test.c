@@ -33,6 +33,7 @@
 	IS_REACHABLE(CONFIG_V4L2_FWNODE)
 #define G955N_CSIS1_MEDIA
 #include <linux/uaccess.h>
+#include <media/media-device.h>
 #include <media/v4l2-async.h>
 #include <media/v4l2-device.h>
 #include <media/v4l2-fh.h>
@@ -1077,6 +1078,8 @@ static atomic_t cam0_video_claim = ATOMIC_INIT(0);
 
 struct csis_video {
 	struct v4l2_device v4l2;
+	struct media_device media;
+	struct media_pad sink;
 	struct v4l2_async_notifier notifier;
 	struct mutex lock;
 	struct mutex sensor_lock;
@@ -1486,6 +1489,12 @@ static int g955n_csis1_video_complete(struct v4l2_async_notifier *notifier)
 	struct video_device *vdev;
 	int ret;
 
+	if (camera->v4l2.mdev) {
+		ret = v4l2_device_register_subdev_nodes(&camera->v4l2);
+		if (ret)
+			return ret;
+	}
+
 #ifdef G955N_CSIS1_STREAMING
 	vdev = g955n_csis1_alloc_video(camera);
 	if (IS_ERR(vdev))
@@ -1503,13 +1512,42 @@ static int g955n_csis1_video_complete(struct v4l2_async_notifier *notifier)
 	vdev->lock = &camera->lock;
 	vdev->device_caps |= V4L2_CAP_VIDEO_CAPTURE | V4L2_CAP_READWRITE;
 	video_set_drvdata(vdev, camera);
+	if (camera->v4l2.mdev) {
+		camera->sink.flags = MEDIA_PAD_FL_SINK;
+		ret = media_entity_pads_init(&vdev->entity, 1, &camera->sink);
+		if (ret)
+			goto release;
+	}
+
 	mutex_lock(&camera->lock);
 	ret = video_register_device(vdev, VFL_TYPE_VIDEO, -1);
-	if (!ret)
-		camera->video = vdev;
+	if (ret) {
+		mutex_unlock(&camera->lock);
+		goto release;
+	}
+
+	if (camera->v4l2.mdev) {
+		ret = media_create_pad_link(&camera->sensor->entity,
+					    camera->sensor_pad, &vdev->entity,
+					    0, MEDIA_LNK_FL_ENABLED |
+					    MEDIA_LNK_FL_IMMUTABLE);
+		if (ret) {
+			mutex_unlock(&camera->lock);
+#ifdef G955N_CSIS1_STREAMING
+			vb2_video_unregister_device(vdev);
+#else
+			video_unregister_device(vdev);
+#endif
+			return ret;
+		}
+	}
+
+	camera->video = vdev;
 	mutex_unlock(&camera->lock);
-	if (ret)
-		vdev->release(vdev);
+	return 0;
+
+release:
+	vdev->release(vdev);
 	return ret;
 }
 
@@ -1546,6 +1584,8 @@ static void g955n_csis1_video_release(struct v4l2_device *v4l2)
 {
 	struct csis_video *camera = container_of(v4l2, struct csis_video, v4l2);
 
+	if (v4l2->mdev)
+		media_device_cleanup(v4l2->mdev);
 	mutex_destroy(&camera->lock);
 	mutex_destroy(&camera->sensor_lock);
 	put_device(camera->dma_dev);
@@ -1586,7 +1626,7 @@ static int g955n_csis1_video_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
 	struct v4l2_async_connection *asc;
-	struct fwnode_handle *endpoint;
+	struct fwnode_handle *endpoint, *sensor_node;
 	struct csis_video *camera;
 	struct device *dma_dev;
 	int ret;
@@ -1611,6 +1651,16 @@ static int g955n_csis1_video_probe(struct platform_device *pdev)
 	camera->rear = of_device_is_compatible(dev->of_node, "samsung,sm-g955n-csis0");
 	mutex_init(&camera->lock);
 	mutex_init(&camera->sensor_lock);
+	/* Lens ancillary links need a media device before the async bind. */
+	sensor_node = fwnode_graph_get_remote_port_parent(endpoint);
+	if (sensor_node && fwnode_property_present(sensor_node, "lens-focus")) {
+		camera->media.dev = dev;
+		strscpy(camera->media.model, "SM-G955N Rear Camera",
+			sizeof(camera->media.model));
+		media_device_init(&camera->media);
+		camera->v4l2.mdev = &camera->media;
+	}
+	fwnode_handle_put(sensor_node);
 	camera->v4l2.release = g955n_csis1_video_release;
 	ret = v4l2_device_register(dev, &camera->v4l2);
 	if (ret) {
@@ -1619,17 +1669,29 @@ static int g955n_csis1_video_probe(struct platform_device *pdev)
 		return ret;
 	}
 
+	if (camera->v4l2.mdev) {
+		ret = media_device_register(&camera->media);
+		if (ret) {
+			fwnode_handle_put(endpoint);
+			goto unregister_v4l2;
+		}
+	}
+
 	v4l2_async_nf_init(&camera->notifier, &camera->v4l2);
 	camera->notifier.ops = &g955n_csis1_video_notifier_ops;
 	asc = v4l2_async_nf_add_fwnode_remote(&camera->notifier, endpoint,
 					    struct v4l2_async_connection);
 	fwnode_handle_put(endpoint);
 	ret = IS_ERR(asc) ? PTR_ERR(asc) : v4l2_async_nf_register(&camera->notifier);
-	if (ret) {
-		v4l2_async_nf_cleanup(&camera->notifier);
-		v4l2_device_unregister(&camera->v4l2);
-		v4l2_device_put(&camera->v4l2);
-	}
+	if (!ret)
+		return 0;
+
+	v4l2_async_nf_cleanup(&camera->notifier);
+	if (camera->v4l2.mdev)
+		media_device_unregister(&camera->media);
+unregister_v4l2:
+	v4l2_device_unregister(&camera->v4l2);
+	v4l2_device_put(&camera->v4l2);
 	return ret;
 }
 
@@ -1640,6 +1702,8 @@ static void g955n_csis1_video_remove(struct platform_device *pdev)
 
 	v4l2_async_nf_unregister(&camera->notifier);
 	v4l2_async_nf_cleanup(&camera->notifier);
+	if (v4l2->mdev)
+		media_device_unregister(&camera->media);
 	v4l2_device_unregister(v4l2);
 	v4l2_device_put(v4l2);
 }

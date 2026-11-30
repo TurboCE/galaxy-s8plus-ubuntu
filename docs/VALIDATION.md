@@ -9809,3 +9809,47 @@ PipeWire node while it was rebuilt. Verified the final HiFi profile,
 PCM 0 output, PCM 1 input and original endpoint volumes. Current
 receiver audibility and attached-headset input/output were not
 qualified by this run.
+
+
+### SM-G955N AK7371 lens control and optical torch trial
+
+An ordinary PipeWire rear-camera client received YUY2 frames while
+the LED class successfully read back torch settings 0, 1, 0, 3 and
+0. This scene stayed at Y 28–29 throughout, so the test did not
+verify illumination. The torch was confirmed off and CAM0 asleep
+when the client closed. Only aggregate luma was kept.
+
+The Korean Samsung DT places the AK7371 at 0x0c on HSI2C2 using
+GPC2 pins 2 and 3. The Samsung lens driver's register definitions and
+I2C operations supply the nine-bit position encoding, separate
+register writes and sleep code. The trial binds the AF 2.8 V rail
+and the shared OIS/AF bus pull-up supply. The probe checks the chip
+ID before requesting an active or lens position write. The value
+read from this handset still needs confirmation.
+
+The arm64 lens and receiver modules built with W=1 against the
+retained 6.18 configuration and exports. The trial DT added only
+HSI2C2, the lens and the sensor's lens-focus reference. It retained
+the sole CAM0 DMA owner, the previous kernel, initramfs and Samsung
+outer DT. Verified automatic TWRP entry, backed up the previous camera
+module and full BOOT, and verified the trial write and protected
+partition hashes.
+
+Ubuntu booted the trial and registered the HSI2C2 adapter and AK7371
+I2C driver, but registering the rear receiver hit a NULL dereference
+in media_create_ancillary_link. The receiver had registered a
+v4l2_device without its media_device, so the sensor entity had no
+graph owner when V4L2 linked its lens. The corrected receiver
+initializes and registers the media device before async binding,
+registers subdevice nodes, and links the sensor pad to the capture
+node. The ordinary topology without a lens keeps its existing
+video device path. The corrected receiver built with W=1 and has
+not yet been installed on the handset.
+
+A recovery reboot was requested from the trial. The Mac continued
+to enumerate the G955N diagnostic USB gadget, but SSH refused and
+the serial console did not respond. TWRP did not enumerate in the
+rollback window and full BOOT restoration has not been verified.
+Use the saved full BOOT and previous camera module after verifying
+recovery identity. The physical actuator movement, autofocus
+algorithm, flash strobe and optical illumination remain unqualified.

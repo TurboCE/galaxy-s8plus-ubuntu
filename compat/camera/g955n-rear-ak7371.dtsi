@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: GPL-2.0-only
+
+/* Rear lens qualification on the Korean SM-G955N board. */
+&{/soc@0/i2c@109a0000} {
+	#address-cells = <1>;
+	#size-cells = <0>;
+	clock-frequency = <400000>;
+	status = "okay";
+
+	rear_lens: lens@c {
+		compatible = "asahi-kasei,ak7371";
+		reg = <0x0c>;
+		vdd-supply = <&{/soc@0/usi@10900000/i2c@0/torch@59/regulators/ldo12}>;
+		vio-supply = <&{/soc@0/usi@10900000/i2c@0/torch@59/regulators/ldo17}>;
+	};
+};
+
+&{/soc@0/i2c@10990000/camera@2d} {
+	lens-focus = <&rear_lens>;
+};
