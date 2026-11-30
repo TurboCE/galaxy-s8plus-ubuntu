@@ -9126,3 +9126,10 @@ replacement receiver, updated front preview and ARM64 provider.
 Both active images were near the black floor in the available
 scene, including the bounded rear torch test. Optical contrast is
 still unqualified for both cameras.
+
+A separate RTC-woken s2idle pass on the retained cropped receiver
+logged suspend entry and exit on the same boot. Both PipeWire
+cameras delivered another 12 frames and returned CAM0 to runtime
+suspend after close. The GNOME Wayland session still reported
+Mali-G71 Panfrost on the connected DSI panel. Simultaneous silent
+ALSA/PipeWire playback and microphone capture also passed.
