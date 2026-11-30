@@ -9133,3 +9133,31 @@ cameras delivered another 12 frames and returned CAM0 to runtime
 suspend after close. The GNOME Wayland session still reported
 Mali-G71 Panfrost on the connected DSI panel. Simultaneous silent
 ALSA/PipeWire playback and microphone capture also passed.
+
+## 2026-11-30 — MicroSD dual clock-gate and pad readback
+
+Samsung also clears the controller's generic CLKENA low-power
+bit at identification rates. The earlier test only cleared the
+Exynos HWACG bit. An isolated ARM64 module trial matched both
+conditions at 392.8 and 297.4 kHz, with PWREN=1, CLKENA=1
+and HWACG=0. CMD0 completed. CMD8 and CMD55 again returned
+ETIMEDOUT with response timeout status 0x100. No MMC media
+device enumerated.
+
+A second read-only trial sampled the pad registers during the
+same requests. The six GPJ0 pins were set to function 2, with
+pull mode 0 and drive values 2 for CLK and 1 for CMD/DAT.
+These match the Korean revision 10 Samsung pin groups. GPB1-1
+reported the VCC enable latch high, and GPA1-5 read low, the
+revision 10 tray-present level. The controller's response timeout
+field was 0xff and CLKSEL64 read 0x03020000. These checks
+do not measure voltage at the card contacts or prove that media
+is present and electrically responding.
+
+Both trials restored the original module files. After a clean
+Ubuntu reboot, verified their readbacks, the unchanged full
+BOOT hash, disabled tracing, the registered MMC host, UDisks2,
+Wi-Fi and the default MAX98506 output. No temporary module
+options remained. A known-good inserted card is needed to
+distinguish media and socket faults from remaining signaling
+issues and qualify Ubuntu filesystem operations.
