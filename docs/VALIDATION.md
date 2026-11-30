@@ -1,5 +1,25 @@
 # Hardware validation
 
+## Current Linux 6.18 status
+
+The 2026-11-30 checkpoint uses Ubuntu 24.04 on the native
+6.18 SM-G955N BOOT. The older table below remains a record
+of the initial Samsung-kernel work.
+
+- GNOME Wayland, Mali-G71 Panfrost, the DECON panel, front
+  and rear V4L2 capture, Wi-Fi, simultaneous PipeWire playback
+  and capture, RTC s2idle resume and a 45-package Noble upgrade
+  have current handset evidence below.
+- Linux exposes the BCM4773 IIO sensors, NFC, the MAX77865
+  battery current and the removable SD host. UPower and
+  SensorProxy are integrated. NFC tag reads, Qi charging and
+  a responding microSD card remain unqualified.
+- Ubuntu Location Services receives network positions and
+  receiver NMEA. Satellite positioning still needs a repeatable
+  field result on 6.18. Fingerprint integration needs the
+  stock trusted service path. LTE is outside the current
+  acceptance scope.
+
 Status date: 2026-11-19. Android discovery does not prove end-to-end operation.
 Native Ubuntu 24.04 userspace has booted on the phone under systemd.
 No row may become PASS from configuration or compilation alone.
@@ -8890,3 +8910,40 @@ because generated kmod indexes had inherited umask 077.
 Regenerated them with umask 022 and verified ordinary-user
 module lookup for MMC and both camera modules. The offline
 image stager now supplies the same umask explicitly.
+
+## 2026-11-30 — MicroSD controller clock-gate comparison
+
+An opt-in read-only MMC trace on the installed 6.18 BOOT
+showed Exynos FORCE_CLK_STOP bit 4 set during CMD0, CMD8
+and CMD55 at 392.8 and 297.4 kHz. The Samsung source
+disables this gate at identification rates of 400 kHz or
+less. The controller's power and card clock enable bits
+were already set in both trials.
+
+Proposal 0154 built with W=1 and changed the gate to zero
+during the same commands on the handset. CMD0 still
+completed. CMD8 and CMD55 still timed out with response
+timeout status 0x100. The slot did not enumerate a block
+device. This tests the clock-gate difference only. It
+cannot establish which of a card, socket signals, or
+another controller condition accounts for the absent reply.
+The two previous MMC modules were restored with matching
+hashes and the diagnostic module option was removed.
+
+## 2026-11-30 — GPS retest and fingerprint prerequisites
+
+After the actual package upgrade, a 180-second standard
+GeoClue request first activated a receiver instance that
+emitted no NMEA. Its next activation reused the validated
+LTO cache, injected 119431 bytes and ended with a clean
+HAL stop after 1029 NMEA sentences. GeoClue continued
+reporting a coarse network estimate. No satellite report
+or GNSS location fix was received.
+
+The live stock Android tree contains the Samsung fingerprint
+HAL and service. The ARM64 HAL depends on libbauthserver,
+which links libbauthtzcommon and then libMcClient. Linux
+6.18 currently has no MobiCore device or TEE subsystem and
+leaves the sensor SPI host disabled. The current libfprint
+support list has no NAMSAN SPI entry. No authentication,
+enrollment or biometric data access was attempted.

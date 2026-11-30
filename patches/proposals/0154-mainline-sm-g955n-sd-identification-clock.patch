@@ -1,0 +1,79 @@
+Subject: [PATCH] mmc: dw_mmc-exynos: keep the SM-G955N SD clock on during identification
+
+Samsung's SM-G955N driver disables Exynos8895 controller clock
+gating at 400 kHz and below. The 6.18 host was leaving the
+hardware gate enabled during CMD0, CMD8 and CMD55. Follow the
+stock identification sequence and restore the original gate
+state when the clock stops or moves to a higher rate.
+
+diff --git a/drivers/mmc/host/dw_mmc-exynos.c b/drivers/mmc/host/dw_mmc-exynos.c
+--- a/drivers/mmc/host/dw_mmc-exynos.c
++++ b/drivers/mmc/host/dw_mmc-exynos.c
+@@ -17,6 +17,9 @@
+ #include "dw_mmc.h"
+ #include "dw_mmc-pltfm.h"
+ #include "dw_mmc-exynos.h"
++
++#define SDMMC_FORCE_CLK_STOP		0x0b0
++#define EXYNOS8895_MMC_HWACG		BIT(4)
+ 
+ /* Variations in Exynos specific dw-mshc controller */
+ enum dw_mci_exynos_type {
+@@ -44,6 +47,8 @@
+ 	u32				dqs_delay;
+ 	u32				saved_dqs_en;
+ 	u32				saved_strobe_ctrl;
++	bool				keep_sd_identification_clock;
++	bool				restore_hwacg;
+ };
+ 
+ static struct dw_mci_exynos_compatible {
+@@ -326,6 +331,28 @@
+ 	host->bus_hz = actual / div;
+ 	priv->cur_speed = wanted;
+ 	host->current_speed = 0;
++}
++
++static void dw_mci_exynos_sd_identification_clock(struct dw_mci *host, unsigned int hz)
++{
++	struct dw_mci_exynos_priv_data *priv = host->priv;
++	u32 clk_stop;
++
++	if (!priv->keep_sd_identification_clock)
++		return;
++
++	/* Samsung keeps the SD clock ungated through card identification. */
++	if (hz && hz <= 400000) {
++		clk_stop = mci_readl(host, FORCE_CLK_STOP);
++		if (clk_stop & EXYNOS8895_MMC_HWACG) {
++			mci_writel(host, FORCE_CLK_STOP, clk_stop & ~EXYNOS8895_MMC_HWACG);
++			priv->restore_hwacg = true;
++		}
++	} else if (priv->restore_hwacg) {
++		clk_stop = mci_readl(host, FORCE_CLK_STOP);
++		mci_writel(host, FORCE_CLK_STOP, clk_stop | EXYNOS8895_MMC_HWACG);
++		priv->restore_hwacg = false;
++	}
+ }
+ 
+ static void dw_mci_exynos_set_ios(struct dw_mci *host, struct mmc_ios *ios)
+@@ -366,6 +393,8 @@
+ 	/* Configure setting for HS400 */
+ 	dw_mci_exynos_config_hs400(host, timing);
+ 
++	dw_mci_exynos_sd_identification_clock(host, ios->clock);
++
+ 	/* Configure clock rate */
+ 	dw_mci_exynos_adjust_clock(host, wanted);
+ }
+@@ -382,6 +411,10 @@
+ 	priv = devm_kzalloc(host->dev, sizeof(*priv), GFP_KERNEL);
+ 	if (!priv)
+ 		return -ENOMEM;
++
++	priv->keep_sd_identification_clock =
++		of_machine_is_compatible("samsung,dream2lteks") &&
++		of_device_is_compatible(np, "samsung,exynos8895-dw-mshc-smu");
+ 
+ 	for (idx = 0; idx < ARRAY_SIZE(exynos_compat); idx++) {
+ 		if (of_device_is_compatible(np, exynos_compat[idx].compatible))

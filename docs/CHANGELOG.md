@@ -3333,3 +3333,9 @@ Ubuntu UPower on the normal boot and after s2idle.
 Discover the connected NetworkManager Wi-Fi interface in the
 reconnect probe. Rebuild the offline rootfs module indexes with
 normal read permissions for unprivileged diagnostics.
+
+## 2026-11-30 — Compare SD identification clocks with the Samsung kernel
+
+Add a board-scoped Exynos8895 MMC clock-gating proposal and
+record a matched command trace with and without the stock
+identification setting.
