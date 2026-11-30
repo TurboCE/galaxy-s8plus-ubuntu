@@ -34,6 +34,10 @@ extra_packages=()
 if [ "${G955N_ROOTFS_PROFILE:-legacy}" = mainline618 ]; then
   extra_packages+=(pipewire-audio zenity)
 fi
+if [ "${G955N_ROOTFS_CAMERA:-0}" = 1 ]; then
+  extra_packages+=(gstreamer1.0-tools gstreamer1.0-plugins-base
+                   gstreamer1.0-plugins-good gstreamer1.0-plugins-bad)
+fi
 chroot "$R" /usr/bin/env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
   systemd-sysv systemd-timesyncd udev dbus openssh-server sudo busybox-static iproute2 iputils-ping \
   network-manager wpasupplicant wireless-regdb iw bluez modemmanager geoclue-2.0 gpsd gpsd-clients \

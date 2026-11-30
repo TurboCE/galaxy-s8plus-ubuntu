@@ -380,3 +380,15 @@ load the common receiver in video mode as for the front camera.
 The front and rear launchers use V4L2 and GStreamer Bayer conversion.
 The launchers select by receiver name because `/dev/videoN` numbers
 depend on probe order.
+
+For an offline dual-camera Ubuntu image, pass
+`--mainline618 --mainline-modules /path/to/6.18.0-g955n-release`
+and `--camera-firmware /path/to/companion_fw_2l2_3h1.bin` to
+`scripts/build_rootfs.py`. Supply the reviewed module tree from
+the matching dual-camera BOOT. The builder installs the
+GStreamer plugins on a fresh build, verifies the camera
+module release, stages the private C3 firmware, and enables
+the receiver service and both desktop launchers. With
+`--finalize-only`, the build volume must already have the
+GStreamer plugins. Keep the BOOT and root filesystem from the
+same configuration.

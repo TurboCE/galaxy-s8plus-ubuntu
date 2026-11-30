@@ -8979,3 +8979,29 @@ default audio route. No error-priority kernel entry was
 recorded during the recovery check. Satellite positioning and
 the underlying cause of all vendor-engine timeouts are still
 unverified.
+
+## 2026-11-30 — Native camera paths and reproducible image staging
+
+The installed 6.18 device still had the standard V4L2
+udev rule masked by a Samsung 4.4 bring-up precaution.
+Removed that mask on the verified dual-camera BOOT.
+Ubuntu assigned stable V4L2 by-path names for both CSIS
+receivers and classified both devices as capture devices.
+
+After a normal reboot, the full BOOT hash matched and
+the two paths reappeared automatically. A front/rear/front
+MMAP sequence through those paths validated 108 frames
+and refused concurrent capture. Both GNOME Wayland
+previews attached buffers. GDM and Wi-Fi remained active
+and the bottom speaker remained selected. The kernel
+error-priority journal was empty after the check.
+
+Built a separate offline Ubuntu filesystem from a private
+staging volume using the handset's matching release modules
+and its verified C3 firmware. The real finalizer and e2fsck
+passed. Verified both image checksums, then used debugfs
+to read back the service, preview executable, desktop
+launchers and firmware. The staged kmod index was 0644.
+The handset's userdata and BOOT were not replaced with
+this staging artifact. The image content and the retained
+handset configuration have independent verification.

@@ -25,12 +25,20 @@ def main():
                         help='Stage the reviewed scoped ALSA build directory for desktop speaker output')
     parser.add_argument('--gnss-client', type=Path,
                         help='Stage the reviewed AArch64 SM-G955N GNSS client and GeoClue configuration')
+    parser.add_argument('--camera-firmware', type=Path,
+                        help='Stage dual camera support using the phone’s verified C3 firmware')
     args = parser.parse_args()
     if args.mainline618 and any((args.sensor_daemon, args.ambient_power_daemon,
                                 args.audio_build)):
         parser.error('--mainline618 uses the stock Ubuntu hardware services')
     if args.mainline_modules and not args.mainline618:
         parser.error('--mainline-modules requires --mainline618')
+    if args.camera_firmware:
+        if not args.mainline_modules:
+            parser.error('--camera-firmware requires --mainline618 and --mainline-modules')
+        args.camera_firmware = args.camera_firmware.resolve(strict=True)
+        if not args.camera_firmware.is_file():
+            parser.error('--camera-firmware must name the verified C3 firmware file')
     if args.mainline_modules:
         args.mainline_modules = args.mainline_modules.resolve(strict=True)
         if not re.fullmatch(r'6\.18\.\d+-g955n-[a-z0-9.-]+', args.mainline_modules.name):
@@ -58,6 +66,8 @@ def main():
     common = ['docker', 'run', '--rm', '--cpus', '3', '--memory', '4g',
               '-e', 'G955N_ROOTFS_PROFILE=' + profile,
               '-v', args.volume + ':/work', '-v', str(output) + ':/outputs']
+    if args.camera_firmware:
+        common += ['-e', 'G955N_ROOTFS_CAMERA=1']
     subprocess.run(['docker', 'volume', 'create', args.volume], check=True, stdout=subprocess.DEVNULL)
     if not args.finalize_only:
         for name in ('firmware', 'wifi'):
@@ -78,6 +88,8 @@ def main():
         hardware_mounts += ['-v', str(args.gnss_client.resolve(strict=True)) + ':/adapters/gnss-client:ro']
     if args.mainline_modules:
         hardware_mounts += ['-v', f'{args.mainline_modules}:/adapters/modules/{args.mainline_modules.name}:ro']
+    if args.camera_firmware:
+        hardware_mounts += ['-v', f'{args.camera_firmware}:/adapters/camera-firmware:ro']
     subprocess.run([*common, '--network', 'none',
                     '-v', str(inputs) + ':/inputs:ro',
                     '-v', str(ROOT / 'image') + ':/source/image:ro',

@@ -13,12 +13,14 @@ import tempfile
 SOURCE = Path(__file__).resolve().parents[1]
 AMBIENT = SOURCE / 'compat/ambient-brightness'
 AUDIO = SOURCE / 'compat/pipewire'
+CAMERA = SOURCE / 'compat/camera'
 GNSS = SOURCE / 'compat/gnss'
 SENSORS = SOURCE / 'compat/sensors'
 SUSPEND = SOURCE / 'compat/suspend'
 STOCK_SPA = Path('usr/lib/aarch64-linux-gnu/spa-0.2')
 PRIVATE_SPA = Path('usr/local/lib/g955n/spa-0.2')
 WIREPLUMBER = Path('etc/systemd/user/wireplumber.service')
+C3_SHA256 = 'e87145a3ba903f3b509bf447c9e791906a8a2a65fe195cee63cca918e79f5212'
 
 
 def digest(file):
@@ -233,8 +235,8 @@ def install_mainline_modules(root, source):
         raise ValueError('Expected a SM-G955N 6.18 kernel release directory')
     if not (source / 'modules.order').is_file():
         raise ValueError('Kernel release directory is missing modules.order')
-    if (any(path.is_symlink() for path in source.iterdir() if path.name not in ('build', 'source'))
-            or any(path.is_symlink() for path in (source / 'kernel').rglob('*'))):
+    if any(path.is_symlink() and path.relative_to(source) not in (Path('build'), Path('source'))
+           for path in source.rglob('*')):
         raise ValueError('Kernel module files must be local to the release directory')
     modules = Path('usr/lib/modules')
     destination = root / modules / release
@@ -267,6 +269,56 @@ def install_mainline_modules(root, source):
     subprocess.run(['chroot', str(root), '/usr/sbin/depmod', release], check=True, umask=0o022)
 
 
+def install_mainline_camera(root, release, firmware):
+    with firmware.open('rb') as stream:
+        blob = stream.read(228945)
+    if len(blob) != 228944 or hashlib.sha256(blob).hexdigest() != C3_SHA256:
+        raise ValueError('Expected the verified stock SM-G955N C3 camera firmware')
+
+    def modinfo(module, field):
+        return subprocess.check_output(
+            ['chroot', str(root), '/usr/sbin/modinfo', '-k', release, '-F', field, module],
+            text=True).strip()
+
+    for module in ('g955n-csis1-link-test', 'g955n-s5k3h1-readback', 'g955n-s5k2l2-readback',
+                   'g955n-cam0-clock', 'g955n-s2mpb02-torch', 'spi-s3c64xx', 'videobuf2-vmalloc'):
+        if modinfo(module, 'vermagic').split(maxsplit=1)[:1] != [release]:
+            raise ValueError(f'Camera module release mismatch: {module}')
+    receiver = 'g955n-csis1-link-test'
+    if ('videobuf2-vmalloc' not in modinfo(receiver, 'depends').split(',') or
+            not any(field.startswith('video:') for field in modinfo(receiver, 'parm').splitlines())):
+        raise ValueError('Expected the streaming V4L2 camera receiver build')
+    for sensor in ('g955n-s5k3h1-readback', 'g955n-s5k2l2-readback'):
+        if 'v4l2-async' not in modinfo(sensor, 'depends').split(','):
+            raise ValueError(f'Expected the V4L2 sensor module: {sensor}')
+    if 'samsung,exynos8895-camera-spi' not in modinfo('spi-s3c64xx', 'alias'):
+        raise ValueError('Expected the SM-G955N C3 SPI driver')
+    for module, feature in (
+        ('g955n-s5k2l2-readback', 'samsung/companion_fw_2l2_3h1.bin'),
+        ('g955n-s2mpb02-torch', 'camera-rear-comp-avdd-1v8'),
+    ):
+        result = subprocess.run(['chroot', str(root), '/usr/bin/grep', '-aFq', '--',
+                                 feature, modinfo(module, 'filename')])
+        if result.returncode:
+            raise ValueError(f'Expected rear camera support in {module}: {feature}')
+
+    for element in ('v4l2src', 'bayer2rgb', 'videoconvert', 'waylandsink'):
+        subprocess.run(['chroot', str(root), '/usr/bin/gst-inspect-1.0', '--exists', element],
+                       check=True)
+
+    stage(root, 'usr/lib/firmware/samsung/companion_fw_2l2_3h1.bin', blob)
+    stage(root, 'usr/local/bin/g955n-camera-preview', (CAMERA / 'g955n-camera-preview').read_bytes(), 0o755)
+    for name in ('g955n-camera-preview.desktop', 'g955n-rear-camera-preview.desktop'):
+        stage(root, 'usr/local/share/applications/' + name, (CAMERA / name).read_bytes())
+    service = 'g955n-csis1-video.service'
+    stage(root, 'etc/systemd/system/' + service, (CAMERA / service).read_bytes())
+    link(root, 'etc/systemd/system/multi-user.target.wants/' + service, Path('..') / service)
+    v4l_mask = root / 'etc/udev/rules.d/60-persistent-v4l.rules'
+    if (v4l_mask.parent.resolve().is_relative_to(root) and
+            v4l_mask.is_symlink() and v4l_mask.readlink() == Path('/dev/null')):
+        v4l_mask.unlink()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--rootfs', required=True, type=Path)
@@ -276,10 +328,13 @@ def main():
     parser.add_argument('--gnss-client', type=Path)
     parser.add_argument('--mainline618', action='store_true')
     parser.add_argument('--mainline-modules', type=Path)
+    parser.add_argument('--camera-firmware', type=Path)
     args = parser.parse_args()
     root = args.rootfs.resolve(strict=True)
     if root == Path('/') or (root / 'etc/hostname').read_text().strip() != 'g955n-ubuntu':
         parser.error('requires the offline SM-G955N Ubuntu rootfs')
+    if args.camera_firmware and not (args.mainline618 and args.mainline_modules):
+        parser.error('--camera-firmware requires --mainline618 and --mainline-modules')
     if args.mainline618:
         if any((args.sensor_daemon, args.ambient_power_daemon, args.audio_build)):
             parser.error('--mainline618 cannot be combined with downstream adapters')
@@ -288,6 +343,8 @@ def main():
             install_gnss(root, args.gnss_client, mainline=True)
         if args.mainline_modules:
             install_mainline_modules(root, args.mainline_modules)
+        if args.camera_firmware:
+            install_mainline_camera(root, args.mainline_modules.name, args.camera_firmware)
         return
     if args.mainline_modules:
         parser.error('--mainline-modules requires --mainline618')

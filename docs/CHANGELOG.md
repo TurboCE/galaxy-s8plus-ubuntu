@@ -3345,3 +3345,10 @@ identification setting.
 The Linux 6.18 GeoClue socket service now reports an unexpected
 vendor engine exit and requests rate-limited recovery of the
 location hub. Normal client disconnects leave the hub running.
+
+## 2026-11-30 — Include the dual camera setup in offline Ubuntu images
+
+The optional 6.18 camera build stages the verified private
+C3 firmware, camera module dependencies, both Wayland
+launchers and the receiver service. It restores Ubuntu's
+standard udev camera paths for the reviewed camera stack.

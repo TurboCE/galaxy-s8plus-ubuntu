@@ -1,6 +1,7 @@
 """Check that the offline 6.18 profile stages the native Ubuntu services."""
 
 import importlib.util
+import hashlib
 from pathlib import Path
 import tempfile
 import unittest
@@ -102,6 +103,12 @@ class MainlineRootfsTests(unittest.TestCase):
                 file.write_text(name)
             (modules / 'build').symlink_to('/work/source')
             destination = root / 'usr/lib/modules' / release
+            overlay = modules / 'updates'
+            overlay.mkdir()
+            (overlay / 'out-of-tree').symlink_to('/elsewhere')
+            with self.assertRaisesRegex(ValueError, 'local to the release'):
+                hardware.install_mainline_modules(root, modules)
+            (overlay / 'out-of-tree').unlink()
 
             with patch.object(hardware.subprocess, 'check_output', return_value='wrong-release SMP\n'):
                 with self.assertRaisesRegex(ValueError, 'Kernel module release mismatch'):
@@ -116,6 +123,54 @@ class MainlineRootfsTests(unittest.TestCase):
             self.assertFalse((destination / 'build').is_symlink())
             depmod.assert_called_with(['chroot', str(root), '/usr/sbin/depmod', release],
                                       check=True, umask=0o022)
+
+    def test_dual_camera_staging_checks_firmware_and_streaming_build(self):
+        release = '6.18.0-g955n-usb-r100-vpn2'
+        payload = b'a' * 228944
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            firmware = root / 'firmware.bin'
+            firmware.write_bytes(payload)
+            mask = root / 'etc/udev/rules.d/60-persistent-v4l.rules'
+            mask.parent.mkdir(parents=True)
+            mask.symlink_to('/dev/null')
+            with self.assertRaisesRegex(ValueError, 'verified stock.*firmware'):
+                hardware.install_mainline_camera(root, release, firmware)
+            self.assertTrue(mask.is_symlink())
+
+            def modinfo(args, **kwargs):
+                field, module = args[-2:]
+                if field == 'vermagic':
+                    return release + ' SMP'
+                if field == 'parm':
+                    return 'video: enable streaming'
+                if field == 'depends':
+                    return 'videobuf2-vmalloc' if module == 'g955n-csis1-link-test' else 'v4l2-async'
+                if field == 'filename':
+                    return f'/lib/modules/{release}/updates/{module}.ko'
+                return 'of:N*T*Csamsung,exynos8895-camera-spi'
+
+            with patch.object(hardware, 'C3_SHA256', hashlib.sha256(payload).hexdigest()), \
+                 patch.object(hardware.subprocess, 'check_output', side_effect=modinfo), \
+                 patch.object(hardware.subprocess, 'run') as gst:
+                gst.return_value.returncode = 1
+                with self.assertRaisesRegex(ValueError, 'Expected rear camera support'):
+                    hardware.install_mainline_camera(root, release, firmware)
+                self.assertFalse((root / 'usr/local/bin/g955n-camera-preview').exists())
+                self.assertTrue(mask.is_symlink())
+                gst.return_value.returncode = 0
+                hardware.install_mainline_camera(root, release, firmware)
+                hardware.install_mainline_camera(root, release, firmware)
+
+            self.assertFalse(mask.is_symlink())
+            self.assertEqual((root / 'usr/lib/firmware/samsung/companion_fw_2l2_3h1.bin').read_bytes(), payload)
+            self.assertTrue((root / 'usr/local/bin/g955n-camera-preview').stat().st_mode & 0o111)
+            for name in ('g955n-camera-preview.desktop', 'g955n-rear-camera-preview.desktop'):
+                self.assertTrue((root / 'usr/local/share/applications' / name).is_file())
+            unit = root / 'etc/systemd/system/multi-user.target.wants/g955n-csis1-video.service'
+            self.assertTrue(unit.exists())
+            gst.assert_any_call(['chroot', str(root), '/usr/bin/gst-inspect-1.0',
+                                 '--exists', 'bayer2rgb'], check=True)
 
 
 if __name__ == '__main__':

@@ -41,6 +41,9 @@ fi
 if [ -f /adapters/gnss-client ]; then
   hardware_args+=(--gnss-client /adapters/gnss-client)
 fi
+if [ -f /adapters/camera-firmware ]; then
+  hardware_args+=(--camera-firmware /adapters/camera-firmware)
+fi
 python3 /source/image/stage-ubuntu-hardware.py "${hardware_args[@]}"
 chmod 755 "$R/usr/local/sbin/g955n-hardware"
 chmod 755 "$R/usr/local/sbin/g955n-grow-root"
