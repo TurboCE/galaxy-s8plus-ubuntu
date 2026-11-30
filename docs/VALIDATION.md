@@ -9386,3 +9386,23 @@ PipeWire playback and capture, and NFC polling passed after resume.
 This qualifies the two tested points within one shared CPU policy.
 Autonomous governor behavior, thermal control, wider operating
 points, big-cluster control and deep CPU idle remain open.
+
+### USERDATA ext4 offline repair
+
+On the SM-G955N, the unmounted USERDATA partition failed a read-only
+e2fsck check with status 4. It reported invalid orphan metadata and
+allocation bitmap inconsistencies. An allocated-block e2image backup
+was checksummed and restored to a private sparse copy. The copy required
+a repair and subsequently passed a read-only check with status 0.
+
+The live partition produced the same error signatures before the offline
+repair. The repair applied filesystem fixes and retained an undo file
+outside Git. The next unmounted read-only check returned 0. Ubuntu
+reached its normal boot, reported a clean USERDATA superblock and zero
+recorded ext4 errors, and showed no ext4 orphan or error messages for
+that boot. Wi-Fi and GDM were running, the Mali render node was present,
+and the lower speaker remained the default route.
+
+A complete 40 MiB BOOT readback matched the validated CPUFreq-capable
+image. No experimental ACPM plug-in activation or CPUFreq policy is
+installed at startup.

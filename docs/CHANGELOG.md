@@ -3428,3 +3428,12 @@ standard udev camera paths for the reviewed camera stack.
 - Add a 6.18 CPUFreq trial profile and a shared little-cluster
   userspace policy. Verified both rates through the standard sysfs
   interface before and after an RTC-woken suspend.
+
+## 2026-11-30 — recover the Ubuntu filesystem
+
+- Reproduced USERDATA ext4 inconsistencies on a private allocated-block
+  backup before repairing the unmounted partition in TWRP. Preserved the
+  backup and an undo file outside Git.
+- Verified the repaired filesystem offline and again after booting Ubuntu.
+  Retained the tested CPUFreq-capable BOOT and verified its full readback.
+  The experimental CPUFreq policy still requires explicit activation.
