@@ -5,7 +5,7 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
-from read_mainline_boot_trace import checkpoints
+from read_mainline_boot_trace import checkpoints, crash_summary
 
 
 class TestBootCheckpoints(unittest.TestCase):
@@ -32,6 +32,18 @@ class TestBootCheckpoints(unittest.TestCase):
         self.assertEqual(checkpoints(data), [
             'Last initramfs checkpoint: mounts-moved',
             'Last Ubuntu service snapshot: multi-user=active gdm=activating ssh=active cpufreq=inactive',
+        ])
+
+
+    def test_detects_the_dpu1_panic_even_without_pmsg(self):
+        raw = (
+            b'Panic#1 Part1\nexyn/s-sysmmu 12910000.iOmmu: '
+            b'12*60000.decon-handoff: [READ] PTW FAULT occurred at 0xcc6ac5c0\n'
+            b'Kernel panic - not syncing: Unrecoverable System MMU Fault!\n'
+        )
+        self.assertEqual(crash_summary(raw), [
+            'DPU1 System MMU page-table walk fault (READ) at 0xcc6ac5c0',
+            'Kernel panic: unrecoverable System MMU fault',
         ])
 
 

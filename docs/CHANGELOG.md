@@ -3488,3 +3488,12 @@ standard udev camera paths for the reviewed camera stack.
   image without uploading the image or writing a partition.
 - Rechecked both complete BOOT backups and the paired test images.
   Mac-side USB re-enumeration did not restore the handset connection.
+
+## 2026-11-30 — recover Ubuntu after the DPU1 cold-boot panic
+
+- Recovered the separate crash record from TWRP. It identified a
+  DPU1 page-table-walk panic during the early DECON handoff.
+- Booted the normal candidate with the extra GPU and UFS tests
+  removed. Verified a subsequent ordinary reboot and RTC resume.
+  Enabled the tested delayed CPUFreq activation and saved a fresh
+  complete BOOT backup.

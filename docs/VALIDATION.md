@@ -9576,3 +9576,35 @@ partition digest and size queries. A changed EFS digest is rejected.
 Neither path uploads an image, writes a device partition or creates
 a flash receipt, and the existing flash and restore preflights remain
 in force for actual trials.
+
+### Recovered DPU1 panic and normal desktop BOOT
+
+Verified SM-G955N TWRP returned after the owner entered recovery.
+It exposed a separate 8,132-byte crash record even though the
+previous pmsg and console records were unavailable. The 6.18 panic
+record shows UFS root mounting, Panfrost EGL setup and the linear
+DMA-BUF probe, followed by DECON joining the IOMMU group. DPU1
+reported a READ PTW fault at 0xcc6ac5c0 inside the firmware
+framebuffer IOVA, then the kernel panicked. The record has some
+damaged characters but the fault address and panic are legible.
+It does not determine why DPU1 could not walk the page table.
+
+A fresh recovery backup and read-only preflight matched the
+installed full BOOT and protected partitions. The normal candidate
+removed the pre-boot Panfrost and UFS benchmark flags while
+retaining UFS HS, DECON, DPU1 translation, Panfrost and Wayland.
+The write was BOOT-only and verified in recovery. On that BOOT,
+GDM, Wi-Fi, the DPU1 and DECON runtime devices, the connected DSI
+output and the Panfrost render node were available. The scoped boot
+check found no repeat DPU1 fault or kernel panic.
+
+Installed the previously compiled CPU clock guard, preserved the
+earlier files, and switched automatic activation to the timer.
+The subsequent ordinary reboot reached GDM and the timer started
+both schedutil policies. A 21.03-second RTC-woken s2idle returned
+on the same boot with both CPU thermal zones, Wi-Fi and the
+bottom speaker route. Simultaneous silent playback and microphone
+capture completed with 132,096 frames captured. The fresh full
+BOOT backup matched the readback. These boots qualify the current
+configuration but do not prove that the underlying intermittent
+DPU1 fault has been eliminated.

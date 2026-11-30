@@ -18,7 +18,7 @@ STAGES = {
     b"HANDOFF\n": "kernel handoff",
     b"LINUX!!\n": "ARM64 kernel entry",
 }
-PMSG_PATH = "/sys/fs/pstore/pmsg-ramoops-0"
+PSTORE = "/sys/fs/pstore"
 PMSG_CAPACITY = 16 * 1024
 
 
@@ -67,26 +67,48 @@ def checkpoints(data):
     return lines
 
 
-def read_pmsg(adb):
+def verify_recovery(adb):
     subprocess.run(
         adb + ["shell", 'test "$(id -u)" = 0 && test -n "$(getprop ro.twrp.version)" '
                '&& getprop ro.bootloader | grep -q "^G955N"'],
         capture_output=True, check=True, timeout=10,
     )
+
+
+def read_record(adb, name):
+    path = f"{PSTORE}/{name}"
     probe = subprocess.run(
-        adb + ["shell", f"test -r {PMSG_PATH}"],
+        adb + ["shell", f"test -r {path}"],
         capture_output=True, timeout=10,
     )
     if probe.returncode == 1:
         return None
     probe.check_returncode()
     data = subprocess.run(
-        adb + ["exec-out", "head", "-c", str(PMSG_CAPACITY + 1), PMSG_PATH],
+        adb + ["exec-out", "head", "-c", str(PMSG_CAPACITY + 1), path],
         capture_output=True, check=True, timeout=10,
     ).stdout
     if len(data) > PMSG_CAPACITY:
-        raise ValueError("Recovery pmsg exceeds the verified SM-G955N capacity")
+        raise ValueError("Recovery record exceeds the verified SM-G955N capacity")
     return data
+
+
+def crash_summary(data):
+    fault = re.search(rb"12910000[^\n]{0,120}\[(READ|WRITE)\] PTW FAULT "
+                      rb"occurred at (0x[0-9a-f]+)", data, re.IGNORECASE)
+    lines = []
+    if fault:
+        action, address = [value.decode("ascii") for value in fault.groups()]
+        lines.append(f"DPU1 System MMU page-table walk fault ({action}) at {address}")
+    if b"Kernel panic - not syncing: Unrecoverable System MMU Fault!" in data:
+        lines.append("Kernel panic: unrecoverable System MMU fault")
+    return lines
+
+
+def save_record(path, data):
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "wb") as output:
+        output.write(data)
 
 
 def main():
@@ -94,19 +116,27 @@ def main():
     parser.add_argument("--adb", default="adb")
     parser.add_argument("--serial", required=True)
     parser.add_argument("--save", type=Path, help="save raw recovery output to a new private file")
+    parser.add_argument("--save-crash", type=Path, help="save the separate kernel crash record")
     args = parser.parse_args()
+    adb = [args.adb, "-s", args.serial]
     try:
-        data = read_pmsg([args.adb, "-s", args.serial])
+        verify_recovery(adb)
+        data = read_record(adb, "pmsg-ramoops-0")
+        crash = read_record(adb, "dmesg-ramoops-0") if args.save_crash else None
     except (OSError, ValueError, subprocess.SubprocessError):
-        raise SystemExit("Could not read pmsg from the verified SM-G955N TWRP device")
+        raise SystemExit("Could not read pstore from the verified SM-G955N TWRP device")
+
+    if crash is not None:
+        save_record(args.save_crash, crash)
+        print(f"Recovered {len(crash)} bytes of kernel crash data")
+        for message in crash_summary(crash):
+            print(message)
 
     if data is None:
         print("TWRP has no readable previous-boot pmsg record")
         return
     if args.save:
-        fd = os.open(args.save, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "wb") as output:
-            output.write(data)
+        save_record(args.save, data)
     found = stages(data)
     last = checkpoints(data)
     if found:
