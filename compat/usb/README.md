@@ -38,7 +38,16 @@ module from the existing installation.
 
 The [role-link fragment](g955n-s2mm005-role-switch.dtsi) connects the
 S2MM005 connector to the DWC3 role switch. The status driver requests
-device mode for a USB device attachment. A host request requires a
-VBUS regulator and a confirmed dry source attachment with no reported
-VBUS shorts. The board fragment leaves the VBUS supply unspecified
-until the board's source-power control is ready for a peripheral test.
+device mode for a USB device attachment. Host mode requires a dry,
+attached downstream-facing port and no reported VBUS shorts. In
+`SNK_Ready` the powered dock supplies VBUS while the phone hosts USB.
+When the phone is the power source, the driver requires a VBUS regulator
+and rechecks the attachment after enabling it. The board leaves that
+regulator unspecified, so host mode with a dock that expects the phone
+to supply VBUS remains unavailable.
+
+Apply [the USB2 PHY role patch](../../patches/mainline-6.18/0016-exynos8895-usb2-host-mode.patch)
+after the Exynos PHY bring-up patches. DWC3 sets the USB2 D+/D− pulldowns
+through the generic PHY host-mode callback. On a return to device mode
+the PHY restores the boot-time device settings. The kernel fragment also
+enables host-side HID, mass storage and USB Ethernet modules.

@@ -1,5 +1,26 @@
 # Hardware validation
 
+## 2026-12-01 — powered USB-C dock
+
+- After replacing the S2MM005 status module and rebooting the retained
+  6.18 BOOT, the phone remained a power sink and became the USB host.
+  The tested VIA Labs hubs and Alcor reader enumerated at 5 Gb/s. The
+  standard USB mass-storage module bound the reader and registered two
+  SCSI removable-disk devices. Media read/write and charging current
+  were not tested. Wi-Fi and the desktop remained reachable.
+- The 480 Mb/s xHCI root hub had no connected device. Added the missing
+  PHY role callback, matching Samsung's D+/D− pulldowns and releasing
+  forced UTMI VBUS validity in host mode. The ARM64 kernel and host
+  modules built successfully. The BOOT candidate retained both DTBs and
+  the ramdisk and passed the SM-G955N and CAM0 image checks. It has not
+  been flashed. USB 2.0 enumeration and GNOME keyboard/mouse input
+  remain unverified.
+- The dock's RTL8153 enumerated, but the retained kernel did not export
+  the PHY library stubs required by the matching Ethernet module. The
+  new kernel build includes those stubs. The installed DRM drivers
+  exposed the internal panel only. External HDMI output through
+  DisplayPort Alt Mode remains unqualified.
+
 ## Current Linux 6.18 status
 
 The 2026-11-30 checkpoint uses Ubuntu 24.04 on the native

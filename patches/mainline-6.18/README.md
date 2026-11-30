@@ -82,6 +82,9 @@ Patch 0012 matches the Samsung PHY calibration and initial EP0 speed.
 Patch 0013 enables the MAX77865 MUIC on the board's I2C bus and routes
 its USB2 data pins to the application processor. The switch driver
 restores the inherited route when it shuts down.
+For dual-role builds, apply patch 0016 and use
+`config/mainline618-usb-dual-role.fragment`. Patch 0016 switches the
+USB2 UTMI termination when DWC3 changes roles.
 The initramfs binds one CDC ACM serial
 interface through configfs. Add `g955n.usb_diag=1` to the
 boot arguments to enable the diagnostic commands. With the serial port

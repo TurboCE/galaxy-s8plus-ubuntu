@@ -14,6 +14,7 @@
 #define S2MM005_FUNC_STATE	0x0020
 #define S2MM005_LP_STATE	0x0060
 #define S2MM005_PD_STATE	GENMASK(7, 0)
+#define S2MM005_PD_SINK_READY	21
 #define S2MM005_ATTACH_DONE	BIT(24)
 #define S2MM005_IS_SOURCE	BIT(25)
 #define S2MM005_IS_DFP		BIT(26)
@@ -84,14 +85,15 @@ struct s2mm005_typec {
 
 static bool s2mm005_host_attached(u32 state, u32 low_power)
 {
-	const u32 host = S2MM005_ATTACH_DONE | S2MM005_IS_SOURCE | S2MM005_IS_DFP;
+	const u32 host = S2MM005_ATTACH_DONE | S2MM005_IS_DFP;
 
 	return (state & host) == host && (state & S2MM005_PD_STATE) &&
 	       !(state & (S2MM005_VBUS_CC_SHORT | S2MM005_VBUS_SBU_SHORT)) &&
 	       (low_power & S2MM005_RUN_DRY) && !(low_power & S2MM005_WATER_DET);
 }
 
-static int s2mm005_set_controller_role(struct s2mm005_typec *status, enum usb_role role)
+static int s2mm005_set_controller_role(struct s2mm005_typec *status,
+				       enum usb_role role, bool source_vbus)
 {
 	u32 state, low_power;
 	int ret;
@@ -99,14 +101,14 @@ static int s2mm005_set_controller_role(struct s2mm005_typec *status, enum usb_ro
 	if (!status->role_switch)
 		return 0;
 
-	if (role != USB_ROLE_HOST && status->vbus_enabled) {
+	if (!source_vbus && status->vbus_enabled) {
 		ret = regulator_disable(status->vbus);
 		if (ret)
 			return ret;
 		status->vbus_enabled = false;
 	}
 
-	if (role == USB_ROLE_HOST && !status->vbus_enabled) {
+	if (source_vbus && !status->vbus_enabled) {
 		ret = regulator_enable(status->vbus);
 		if (ret)
 			return ret;
@@ -115,7 +117,8 @@ static int s2mm005_set_controller_role(struct s2mm005_typec *status, enum usb_ro
 		/* A partner can detach while the regulator is starting. */
 		ret = s2mm005_read_state(status->client, S2MM005_FUNC_STATE, &state);
 		ret = ret ?: s2mm005_read_state(status->client, S2MM005_LP_STATE, &low_power);
-		if (ret || !s2mm005_host_attached(state, low_power)) {
+		if (ret || !(state & S2MM005_IS_SOURCE) ||
+		    !s2mm005_host_attached(state, low_power)) {
 			ret = ret ?: -ENOTCONN;
 			goto disable_vbus;
 		}
@@ -141,19 +144,28 @@ disable_vbus:
 static void s2mm005_sync_controller(struct s2mm005_typec *status, u32 state)
 {
 	enum usb_role role = USB_ROLE_NONE;
+	bool source_vbus = false;
 	u32 low_power;
 	int ret;
 
 	if ((state & S2MM005_ATTACH_DONE) && (state & S2MM005_PD_STATE) &&
 	    !(state & S2MM005_IS_DFP)) {
 		role = USB_ROLE_DEVICE;
-	} else if (status->vbus && (state & S2MM005_IS_DFP) &&
+	} else if ((state & S2MM005_IS_DFP) &&
 		   !s2mm005_read_state(status->client, S2MM005_LP_STATE, &low_power) &&
 		   s2mm005_host_attached(state, low_power)) {
-		role = USB_ROLE_HOST;
+		if (state & S2MM005_IS_SOURCE) {
+			if (status->vbus) {
+				role = USB_ROLE_HOST;
+				source_vbus = true;
+			}
+		} else if (FIELD_GET(S2MM005_PD_STATE, state) == S2MM005_PD_SINK_READY) {
+			/* A powered dock can supply VBUS while the phone hosts USB. */
+			role = USB_ROLE_HOST;
+		}
 	}
 
-	ret = s2mm005_set_controller_role(status, role);
+	ret = s2mm005_set_controller_role(status, role, source_vbus);
 	if (ret)
 		dev_warn_ratelimited(&status->client->dev, "cannot update controller USB role: %d\n",
 				     ret);
@@ -192,7 +204,7 @@ static void s2mm005_refresh_typec(struct work_struct *work)
 	if (!s2mm005_read_state(status->client, S2MM005_FUNC_STATE, &state)) {
 		s2mm005_report_typec(status, state);
 		s2mm005_sync_controller(status, state);
-	} else if (status->vbus_enabled) {
+	} else if (status->applied_role == USB_ROLE_HOST) {
 		s2mm005_sync_controller(status, 0);
 	}
 	queue_delayed_work(system_freezable_wq, &status->refresh,

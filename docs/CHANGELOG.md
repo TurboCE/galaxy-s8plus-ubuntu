@@ -1,5 +1,15 @@
 # Port change log
 
+## 2026-12-01 — powered USB-C dock
+
+- Let S2MM005 select the DWC3 host role during a dry `SNK_Ready` DFP
+  attachment, without enabling phone-sourced VBUS. Verified SuperSpeed
+  hub enumeration and mass-storage binding on the SM-G955N.
+- Add an Exynos8895 USB2 PHY host-mode callback matching Samsung's UTMI
+  configuration and enable standard host peripheral drivers in the
+  dual-role fragment. The ARM64 trial BOOT is built and awaits handset
+  qualification.
+
 ## 2026-11-18 — initial bring-up
 
 - Created TurboCE/galaxy-s8plus-ubuntu at the user's request.

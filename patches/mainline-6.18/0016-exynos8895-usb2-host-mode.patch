@@ -1,0 +1,53 @@
+diff --git a/drivers/phy/samsung/phy-exynos8895-usb2.c b/drivers/phy/samsung/phy-exynos8895-usb2.c
+--- a/drivers/phy/samsung/phy-exynos8895-usb2.c
++++ b/drivers/phy/samsung/phy-exynos8895-usb2.c
+@@ -19,8 +19,11 @@
+ #define LINK_SOFT_RESET		BIT(28)
+ #define LINK_VBUS_VALID		(BIT(7) | BIT(8))
+ #define HS_PHYUTMI		0x08
+-#define UTMI_DEVICE		(BIT(10) | BIT(9) | BIT(6))
+-#define UTMI_HOST_SLEEP		(BIT(4) | BIT(3) | BIT(2) | BIT(1) | BIT(0))
++#define UTMI_VBUS_OVERRIDE	(BIT(10) | BIT(9))
++#define UTMI_OTG_DISABLE	BIT(6)
++#define UTMI_PULLDOWN		(BIT(3) | BIT(2))
++#define UTMI_DEVICE		(UTMI_VBUS_OVERRIDE | UTMI_OTG_DISABLE)
++#define UTMI_HOST_SLEEP		(BIT(4) | UTMI_PULLDOWN | BIT(1) | BIT(0))
+ #define HS_PHYPIPE		0x0c
+ #define PIPE_FREE_UTMI_CLK	BIT(4)
+ #define HS_PHYCLKRST		0x10
+@@ -174,10 +177,35 @@
+ 	return ret;
+ }
+ 
++static int exynos8895_usb2_set_mode(struct phy *phy, enum phy_mode mode,
++				   int submode)
++{
++	struct exynos8895_usb2 *usb = phy_get_drvdata(phy);
++	u32 value;
++
++	switch (mode) {
++	case PHY_MODE_USB_HOST:
++		/* The Type-C controller owns VBUS; only switch UTMI signalling. */
++		value = UTMI_OTG_DISABLE | UTMI_PULLDOWN;
++		break;
++	case PHY_MODE_USB_DEVICE:
++	case PHY_MODE_USB_OTG:
++		value = UTMI_DEVICE;
++		break;
++	default:
++		return -EINVAL;
++	}
++
++	hs_update(usb->regs, HS_PHYUTMI, UTMI_DEVICE | UTMI_PULLDOWN | BIT(4),
++		  value);
++	return 0;
++}
++
+ static const struct phy_ops exynos8895_usb2_ops = {
+ 	/* Initialize the PHY before DWC3 issues DCTL.CSFTRST. */
+ 	.init = exynos8895_usb2_init,
+ 	.exit = exynos8895_usb2_exit,
++	.set_mode = exynos8895_usb2_set_mode,
+ 	.owner = THIS_MODULE,
+ };
+ 
