@@ -1,0 +1,9 @@
+[Unit]
+Description=Start SM-G955N ACPM CPU scaling after normal boot
+
+[Timer]
+OnBootSec=20s
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

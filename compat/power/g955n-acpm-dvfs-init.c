@@ -241,6 +241,25 @@ out:
 	return ret;
 }
 
+static int apm_check_cpu_boot_rate(struct device *dev, unsigned int domain,
+				   u32 expected)
+{
+	u32 rate;
+	int ret;
+
+	ret = apm_read_cpu_clock(domain, &rate);
+	if (ret)
+		return dev_err_probe(dev, ret, "cannot read CPU domain %u boot clock\n",
+				     domain);
+
+	if (rate != expected)
+		return dev_err_probe(dev, -EINVAL,
+				     "CPU domain %u boot clock %u kHz, expected %u kHz\n",
+				     domain, rate, expected);
+
+	return 0;
+}
+
 #ifdef CONFIG_CPU_FREQ
 static int apm_check_mif_boot_rate(void)
 {
@@ -583,6 +602,20 @@ static int apm_dvfs_init(struct device *dev, void __iomem *sram,
 	ret = apm_prepare_queue(sram, &framework, APM_FRAMEWORK_CHANNEL, BIT(0), 3);
 	if (ret)
 		return ret;
+
+	/* Refuse unsupported CPU states before replacing the boot plug-in. */
+	if (register_cpufreq || test_cpu_step) {
+		ret = apm_check_cpu_boot_rate(dev, APM_CPU_LITTLE,
+					      APM_TEST_START_KHZ);
+		if (ret)
+			return ret;
+	}
+	if (include_big_cluster) {
+		ret = apm_check_cpu_boot_rate(dev, APM_CPU_BIG,
+					      APM_BIG_START_KHZ);
+		if (ret)
+			return ret;
+	}
 
 	if (readb(dvfs + 28) == 1 && !readb(boot + 28))
 		goto read_map;

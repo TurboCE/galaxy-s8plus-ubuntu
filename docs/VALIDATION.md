@@ -9501,3 +9501,31 @@ firmware message. The FTS event and optional BCM4361 TXCAP lookup
 remain visible. Silent playback to the default bottom speaker route
 overlapped with 133,120 captured microphone frames. The complete
 BOOT readback matched the verified image after reboot and suspend.
+
+### Same-slot Samsung recovery comparison and boot follow-up
+
+The running Ubuntu 6.18 image exposed mmc0 and UDisks2. It tried
+392.836 and 297.433 kHz at the first identification rates but
+registered no MMC card or removable block device. Without changing
+the physical tray or media, the installed Samsung 4.4.111-based
+TWRP also registered mmc0 on the same 0x11500000 controller.
+It reported card insertion, tried 390.625 and 297.619 kHz, and
+exposed no MMC card or block device. The Samsung sdcard status
+reported Remove. The comparison does not establish whether a
+known-good card is present in the tray or distinguish an
+unresponsive card from a contact or slot fault.
+
+The BOOT partition matched the retained Linux 6.18 image in
+recovery. A normal recovery exit returned the USB ACM and ECM
+descriptors. The Mac did not receive a serial response or an active
+ECM link. DHCP and a temporary host address did not restore USB
+SSH, and the known Wi-Fi and Tailscale paths did not respond.
+Normal Ubuntu startup and its cause of failure remain unverified
+for that boot. No BOOT write was made during the comparison.
+
+The revised ACPM loader rejects unsupported CPU boot clocks before
+issuing the plug-in change. The boot unit is started by a timer
+after multi-user startup and has a 20-second activation deadline.
+The module built with W=1 against the retained kernel build.
+Ubuntu 24.04 systemd-analyze verified the service and timer definitions.
+This revision was not deployed while the handset was unreachable.

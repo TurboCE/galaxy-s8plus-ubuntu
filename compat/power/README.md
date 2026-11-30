@@ -121,10 +121,12 @@ trial uses the Korean revision 10 threshold of 76°C for the A53
 cluster and 83°C for the Mongoose cluster, with 5°C hysteresis.
 
 Build and install both modules against that kernel. Keep the
-`g955n_tmu_hwmon` modules-load entry. Install and enable
-`g955n-cpufreq.service` after provisioning the checked firmware from
-the handset's Samsung source. The service activates the two policies
-on the board DT that provides thermal binding and selects schedutil.
-It uses the two qualified operating points per cluster. Disable the
-service before restoring a kernel without the thermal integration, and
-restore the earlier hwmon module with that kernel.
+`g955n_tmu_hwmon` modules-load entry. Provision the checked firmware
+from the handset's Samsung source and install both
+`g955n-cpufreq.service` and `g955n-cpufreq.timer`. Disable any older
+direct service enablement and enable the timer. The service starts
+after the multi-user target, verifies the initial cluster clocks
+before replacing the boot plug-in, and selects schedutil for the
+two qualified operating points per cluster. Disable the timer before
+restoring a kernel without thermal integration, and restore the
+earlier hwmon module with that kernel.

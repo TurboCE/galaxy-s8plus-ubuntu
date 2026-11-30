@@ -3463,3 +3463,12 @@ standard udev camera paths for the reviewed camera stack.
 - Connected the two CPU thermal zones to standard Linux CPUFreq cooling.
   Verified schedutil load response and thermal frequency limits on the
   handset, then enabled the verified settings at boot.
+
+## 2026-11-30 — compare microSD recovery and protect normal boot
+
+- Compared the same microSD slot under Ubuntu and the installed
+  Samsung 4.4-based TWRP. Neither registered media even though
+  both initialized the host and detected the tray.
+- Added a CPU clock preflight before the ACPM plug-in replacement.
+  Moved automatic activation behind a systemd timer so normal startup
+  does not order itself after the ACPM loader.
