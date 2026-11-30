@@ -27,6 +27,8 @@ def main():
     parser.add_argument('--installed-boot', type=Path)
     parser.add_argument('--normal-boot', action='store_true',
                         help='Explicitly update normal Ubuntu BOOT on an already labeled Ubuntu USERDATA')
+    parser.add_argument('--preflight-only', action='store_true',
+                        help='Verify the BOOT image, recovery identity and partitions without uploading the image or writing partitions')
     args = parser.parse_args()
     verify_boot(args.boot)
     with args.boot.open('rb') as image:
@@ -70,6 +72,10 @@ def main():
         verify_rootfs_superblock(superblock)
     if args.boot.stat().st_size > int(shell('blockdev --getsize64 ' + BASE + 'BOOT')):
         raise SystemExit('BOOT capacity exceeded')
+    if args.preflight_only:
+        print('SM-G955N BOOT preflight passed. No image uploaded or partitions written.')
+        return
+
     os.umask(0o077)
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
     record = ROOT / 'artifacts' / ('kernel-trial-' + stamp + '.json')

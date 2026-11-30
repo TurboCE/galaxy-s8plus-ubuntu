@@ -9553,3 +9553,26 @@ recent initramfs entry marker.
 Both BOOT images passed the offline packaging and CAM0 ownership
 checks. The trace reader, BOOT guards and restore tests passed.
 Neither image was installed during this turn.
+
+### Recovery readiness after host-side USB re-enumeration
+
+Mac IOKit identified the exact SM-G955N diagnostic gadget by its
+serial and USB descriptors. A normal, non-seizing USB open and a
+re-enumeration request succeeded on the Mac. The old USB instances
+were removed, and the SM-G955N did not return as the diagnostic gadget
+or TWRP during the observation. USB SSH and the previously confirmed
+network routes were unavailable. No phone partition was written.
+
+The local 40 MiB BOOT backups for the prior hwmon baseline and the
+last-installed CPU thermal image each matched their verified
+manifest and reference image. This confirms the available restore
+bytes, while current recovery and a fresh live BOOT hash remain
+unverified. The two boot checkpoint candidates also passed the
+normal format and image checksum checks.
+
+The BOOT tool's read-only preflight was tested against a synthetic
+recovery endpoint. A valid fixture performs only recovery identity,
+partition digest and size queries. A changed EFS digest is rejected.
+Neither path uploads an image, writes a device partition or creates
+a flash receipt, and the existing flash and restore preflights remain
+in force for actual trials.

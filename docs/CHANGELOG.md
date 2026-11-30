@@ -3480,3 +3480,11 @@ standard udev camera paths for the reviewed camera stack.
 - Keep the early USB diagnostic reader until the final mount moves.
   Prepared a normal BOOT without the per-boot benchmark commands and
   an otherwise identical comparison with CPUFreq activation masked.
+
+## 2026-11-30 — prepare the next recovery preflight
+
+- Added a read-only preflight option to the BOOT trial tool. It
+  verifies the recovery identity, the partition snapshots and the
+  image without uploading the image or writing a partition.
+- Rechecked both complete BOOT backups and the paired test images.
+  Mac-side USB re-enumeration did not restore the handset connection.
