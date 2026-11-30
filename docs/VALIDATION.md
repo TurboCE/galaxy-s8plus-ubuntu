@@ -9919,3 +9919,28 @@ Rear luma in this scene remained at 28–29. Successful focus commands
 and capture establish the control path. Optical focus, automatic
 focus, visible illumination, iris and flash strobe still require
 their own tests.
+
+
+### Sustained rear camera with manual focus and retained sensor services
+
+Verified the retained BOOT hash and loaded receiver package against
+the guarded-lens build. MEDIA_IOC_G_TOPOLOGY showed one enabled,
+immutable ancillary link from the rear sensor entity to the lens
+entity. A regular PipeWire client opened the rear camera and held
+the same lens file descriptor through 160 YUY2 frames and 18
+alternating focus commands. The run took 19.87 seconds. Its median
+inter-frame interval was 124 ms and its largest interval 135 ms.
+The original focus setpoint was restored before closing. CAM0
+returned to runtime suspend and no relevant kernel errors were
+logged during the run. Sampled luma remained at 28 to 29, so this
+does not qualify optical focus. No image or video was saved.
+
+On the same boot, Ubuntu SensorProxy exposed acceleration, ambient
+light and proximity. Light was reported in lux and proximity was
+far during the check. Orientation remained undefined in the
+observed pose. Gyroscope and magnetometer raw samples returned
+nonzero values, and the step, pressure and temperature attributes
+were readable. This checks data interfaces. Physical rotation,
+near/far transitions, walking counts and sensor calibration still
+need their own measurements. Wi-Fi remained associated and PCM 0
+was the default bottom speaker.
