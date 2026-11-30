@@ -392,3 +392,26 @@ the receiver service and both desktop launchers. With
 `--finalize-only`, the build volume must already have the
 GStreamer plugins. Keep the BOOT and root filesystem from the
 same configuration.
+
+## Color cameras for PipeWire applications
+
+On Ubuntu 24.04, the standard WirePlumber V4L2 monitor discovers both
+receivers but cannot negotiate their 10-bit Bayer output. The optional
+`g955n-camera-source` adapter publishes named front and rear YUY2 sources
+using GStreamer's Bayer conversion. It opens the V4L2 device when a
+client starts capture and closes it when the last client stops. The
+hardware still allows one camera stream at a time. Both stable V4L2
+paths remain available for diagnostics and the Wayland preview launchers.
+
+Build the adapter for AArch64 with `compat/camera/build-source.sh OUTPUT`
+on the target release or an equivalent build environment. Build
+dependencies are `build-essential`, `pkg-config`, `libpipewire-0.3-dev`,
+`libgstreamer1.0-dev` and `libgstreamer-plugins-base1.0-dev`. Pass the
+resulting binary as `--camera-source` to `scripts/build_rootfs.py`, together
+with the documented modules and `--camera-firmware` inputs. The image
+builder stages the adapters as user services for the graphical session
+and disables only the two unusable raw PipeWire nodes.
+
+The current integration uses the WirePlumber 0.4 configuration format.
+Moving to a different WirePlumber configuration format requires
+revalidating source discovery and camera permissions on that release.

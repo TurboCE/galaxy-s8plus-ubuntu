@@ -3352,3 +3352,12 @@ The optional 6.18 camera build stages the verified private
 C3 firmware, camera module dependencies, both Wayland
 launchers and the receiver service. It restores Ubuntu's
 standard udev camera paths for the reviewed camera stack.
+
+## 2026-11-30 — PipeWire camera sources for Ubuntu applications
+
+- Added on-demand YUY2 sources for the two raw Bayer receivers and optional
+  staging in Ubuntu 24.04 images. The source uses PipeWire's standard
+  camera role so the stock desktop portal can discover it.
+- Verified real color frames from the front camera after a normal reboot.
+  The rear source negotiates and delivers frames. Its output remains
+  black in the current test conditions and is still under investigation.

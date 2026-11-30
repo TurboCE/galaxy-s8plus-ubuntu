@@ -319,6 +319,26 @@ def install_mainline_camera(root, release, firmware):
         v4l_mask.unlink()
 
 
+def install_camera_source(root, binary):
+    contents = binary.read_bytes()
+    if not arm64_elf(binary) or any(name not in contents for name in (
+            b'g955n.camera.front', b'g955n.camera.rear')):
+        raise ValueError('Expected the AArch64 SM-G955N PipeWire camera source')
+    wireplumber = subprocess.check_output(
+        ['chroot', str(root), '/usr/bin/dpkg-query', '-W', '-f=${Version}', 'wireplumber'],
+        text=True)
+    if not wireplumber.startswith('0.4.'):
+        raise ValueError('This camera source configuration requires WirePlumber 0.4')
+    stage(root, 'usr/local/libexec/g955n-camera-source', contents, 0o755)
+    service = 'g955n-camera-source@.service'
+    stage(root, 'etc/systemd/user/' + service, (CAMERA / service).read_bytes())
+    rules = '60-g955n-camera.lua'
+    stage(root, 'etc/wireplumber/main.lua.d/' + rules, (CAMERA / rules).read_bytes())
+    for face in ('front', 'rear'):
+        link(root, f'etc/systemd/user/graphical-session.target.wants/g955n-camera-source@{face}.service',
+             Path('..') / service)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--rootfs', required=True, type=Path)
@@ -329,12 +349,15 @@ def main():
     parser.add_argument('--mainline618', action='store_true')
     parser.add_argument('--mainline-modules', type=Path)
     parser.add_argument('--camera-firmware', type=Path)
+    parser.add_argument('--camera-source', type=Path)
     args = parser.parse_args()
     root = args.rootfs.resolve(strict=True)
     if root == Path('/') or (root / 'etc/hostname').read_text().strip() != 'g955n-ubuntu':
         parser.error('requires the offline SM-G955N Ubuntu rootfs')
     if args.camera_firmware and not (args.mainline618 and args.mainline_modules):
         parser.error('--camera-firmware requires --mainline618 and --mainline-modules')
+    if args.camera_source and not args.camera_firmware:
+        parser.error('--camera-source requires --camera-firmware')
     if args.mainline618:
         if any((args.sensor_daemon, args.ambient_power_daemon, args.audio_build)):
             parser.error('--mainline618 cannot be combined with downstream adapters')
@@ -345,6 +368,8 @@ def main():
             install_mainline_modules(root, args.mainline_modules)
         if args.camera_firmware:
             install_mainline_camera(root, args.mainline_modules.name, args.camera_firmware)
+        if args.camera_source:
+            install_camera_source(root, args.camera_source)
         return
     if args.mainline_modules:
         parser.error('--mainline-modules requires --mainline618')

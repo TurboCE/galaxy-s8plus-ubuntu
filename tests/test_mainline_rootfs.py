@@ -172,6 +172,22 @@ class MainlineRootfsTests(unittest.TestCase):
             gst.assert_any_call(['chroot', str(root), '/usr/bin/gst-inspect-1.0',
                                  '--exists', 'bayer2rgb'], check=True)
 
+    def test_camera_sources_start_only_in_the_graphical_session(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            binary = root / 'source'
+            binary.write_bytes(b'g955n.camera.front\0g955n.camera.rear\0')
+            with patch.object(hardware, 'arm64_elf', return_value=True), \
+                 patch.object(hardware.subprocess, 'check_output', return_value='0.4.17-1ubuntu4.1'):
+                hardware.install_camera_source(root, binary)
+                hardware.install_camera_source(root, binary)
+            unit_dir = root / 'etc/systemd/user'
+            for face in ('front', 'rear'):
+                link = unit_dir / 'graphical-session.target.wants' / f'g955n-camera-source@{face}.service'
+                self.assertEqual(link.readlink(), Path('../g955n-camera-source@.service'))
+            self.assertIn('PartOf=graphical-session.target',
+                          (unit_dir / 'g955n-camera-source@.service').read_text())
+
 
 if __name__ == '__main__':
     unittest.main()

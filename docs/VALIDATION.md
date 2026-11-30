@@ -9005,3 +9005,30 @@ launchers and firmware. The staged kmod index was 0644.
 The handset's userdata and BOOT were not replaced with
 this staging artifact. The image content and the retained
 handset configuration have independent verification.
+
+## 2026-11-30 — PipeWire camera integration and optical output
+
+On the dual-camera 6.18 BOOT, WirePlumber 0.4's raw V4L2
+nodes failed format negotiation. The new services negotiated
+YUY2 at 640×360 front and 640×480 rear with a stock
+GStreamer PipeWire client. Their systemd user services started
+after a normal Ubuntu reboot. The full BOOT hash matched.
+The camera device returned to runtime suspend after each client
+closed. The same ALSA bottom speaker and internal capture nodes
+remained selected. The reboot's error-priority kernel log was empty.
+
+The front source delivered 12 frames with luma spanning 22–118
+in that test. The rear delivered buffers but the luma was fixed at
+16, including during a brief level-1 torch check that restored level
+0. Direct GStreamer V4L2 conversion produced the same result. The
+sampled rear raw 10-bit values were 0–2, compared with 1–361 on
+the front. The current evidence narrows the rear issue to the input
+or sensor image path. Rear optical operation remains unqualified.
+
+With the standard camera role present, the Ubuntu desktop
+portal reported IsCameraPresent=true. An earlier permission
+request did not return a consent result, so sandboxed app
+streaming is still unverified. No permissions were changed.
+Compiled the provider on ARM64 with warnings treated as
+errors and used the offline finalizer's hardware stager to
+read back the binary and both session service symlinks.

@@ -1,0 +1,16 @@
+[Unit]
+Description=SM-G955N %i camera for PipeWire
+ConditionPathExists=/proc/device-tree/soc@0/camera-dma/iommus
+PartOf=graphical-session.target
+Wants=pipewire.service wireplumber.service
+After=pipewire.service wireplumber.service
+StartLimitIntervalSec=60
+StartLimitBurst=3
+
+[Service]
+ExecStart=/usr/local/libexec/g955n-camera-source %i
+Restart=on-failure
+RestartSec=3s
+
+[Install]
+WantedBy=graphical-session.target

@@ -27,6 +27,8 @@ def main():
                         help='Stage the reviewed AArch64 SM-G955N GNSS client and GeoClue configuration')
     parser.add_argument('--camera-firmware', type=Path,
                         help='Stage dual camera support using the phone’s verified C3 firmware')
+    parser.add_argument('--camera-source', type=Path,
+                        help='Stage the AArch64 PipeWire camera source built from this repository')
     args = parser.parse_args()
     if args.mainline618 and any((args.sensor_daemon, args.ambient_power_daemon,
                                 args.audio_build)):
@@ -39,6 +41,12 @@ def main():
         args.camera_firmware = args.camera_firmware.resolve(strict=True)
         if not args.camera_firmware.is_file():
             parser.error('--camera-firmware must name the verified C3 firmware file')
+    if args.camera_source:
+        if not args.camera_firmware:
+            parser.error('--camera-source requires --camera-firmware')
+        args.camera_source = args.camera_source.resolve(strict=True)
+        if not args.camera_source.is_file():
+            parser.error('--camera-source must name the built camera source executable')
     if args.mainline_modules:
         args.mainline_modules = args.mainline_modules.resolve(strict=True)
         if not re.fullmatch(r'6\.18\.\d+-g955n-[a-z0-9.-]+', args.mainline_modules.name):
@@ -90,6 +98,8 @@ def main():
         hardware_mounts += ['-v', f'{args.mainline_modules}:/adapters/modules/{args.mainline_modules.name}:ro']
     if args.camera_firmware:
         hardware_mounts += ['-v', f'{args.camera_firmware}:/adapters/camera-firmware:ro']
+    if args.camera_source:
+        hardware_mounts += ['-v', f'{args.camera_source}:/adapters/camera-source:ro']
     subprocess.run([*common, '--network', 'none',
                     '-v', str(inputs) + ':/inputs:ro',
                     '-v', str(ROOT / 'image') + ':/source/image:ro',
