@@ -2,7 +2,7 @@
 set -eu
 
 case "${1:-front}" in
-    front) receiver='SM-G955N CSIS1'; width=1632; height=922 ;;
+    front) receiver='SM-G955N CSIS1'; width=1632; height=918 ;;
     rear) receiver='SM-G955N CSIS0'; width=2016; height=1512 ;;
     *) printf '%s\n' 'Usage: g955n-camera-preview [front|rear]' >&2; exit 2 ;;
 esac

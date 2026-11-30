@@ -146,7 +146,8 @@
 #define CSIS_WIDTH		1632
 #define CSIS_HEIGHT		918
 /* Both storage modes write four additional rows in this sensor mode. */
-#define CSIS_DMA_HEIGHT		922
+#define CSIS_FRONT_METADATA_ROWS	4
+#define CSIS_DMA_HEIGHT		(CSIS_HEIGHT + CSIS_FRONT_METADATA_ROWS)
 #define CSIS_BUFFER_BYTES	SZ_4M
 #define CSIS_REAR_WIDTH		2016
 #define CSIS_REAR_HEIGHT	1512
@@ -720,6 +721,10 @@ static int g955n_csis1_capture(void __iomem *regs, struct csis_capture *request)
 		(request->stream ? CSIS_REAR_HEIGHT : CSIS_REAR_MAX_ROWS) : CSIS_DMA_HEIGHT;
 	const unsigned int stride = width * (request->pack12 ? 3 : 4) / 2;
 	const unsigned int frame_bytes = rows * stride;
+	/* CSIS1 places the 3H1's four embedded rows before the Bayer array. */
+	const unsigned int image_offset = request->stream && !request->rear ?
+		CSIS_FRONT_METADATA_ROWS * stride : 0;
+	const unsigned int image_bytes = frame_bytes - image_offset;
 	const u32 settings[] = { request->pack12 ? CSIS_DMA_PACK12 : 0, 0, width, 0xff, BIT(0) };
 	u32 saved[ARRAY_SIZE(offsets)], addr[CSIS_DMA_ADDR_COUNT];
 	struct platform_device *pdev, *cam0;
@@ -862,8 +867,8 @@ configure:
 				break;
 			retries = 0;
 			if (request->pixels)
-				memcpy(request->pixels, pixels, frame_bytes);
-			if (!request->frame || !request->frame(request, pixels, frame_bytes))
+				memcpy(request->pixels, pixels + image_offset, image_bytes);
+			if (!request->frame || !request->frame(request, pixels + image_offset, image_bytes))
 				break;
 		}
 		if (table) {
@@ -1089,7 +1094,7 @@ static unsigned int g955n_video_width(const struct csis_video *camera)
 
 static unsigned int g955n_video_height(const struct csis_video *camera)
 {
-	return camera->rear ? CSIS_REAR_HEIGHT : CSIS_DMA_HEIGHT;
+	return camera->rear ? CSIS_REAR_HEIGHT : CSIS_HEIGHT;
 }
 
 static unsigned int g955n_video_bytes(const struct csis_video *camera)

@@ -191,7 +191,7 @@ int main(int argc, char **argv)
 		description = "SM-G955N Front Camera";
 		device = "/dev/v4l/by-path/platform-12cb0000.csis-video-index0";
 		width = 1632;
-		height = 922;
+		height = 918;
 		camera.height = 360;
 	} else {
 		name = "g955n.camera.rear";

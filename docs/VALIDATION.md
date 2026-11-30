@@ -9098,3 +9098,31 @@ pressure and step IIO devices. The stationary step endpoint
 returned zero after an initial EAGAIN. The removable MMC host
 reported no enumerated card, and USB power was online while
 wireless power was offline at this checkpoint.
+
+## 2026-11-30 — Front active-image area versus embedded rows
+
+An on-device CFA histogram and full-raster check localized every
+front sample above 80 to the top border, outside the central array.
+In two complete frames, the first four rows contained 6517 outliers
+below 50 or above 80. The remaining 918 rows contained none and
+were close to Bayer code 64. The Samsung VCI table also separates
+the sensor's embedded data from its RAW10 image. The brighter
+numbers in the earlier front-frame summary included non-image
+rows and do not qualify front optical capture.
+
+The receiver now keeps the 922-row DMA extent and returns only
+the last 918 rows for the front V4L2 image. The Bayer parity is
+preserved by removing an even number of complete rows. On the
+retained handset, standard V4L2 reported 3264 bytes per line and
+2996352 bytes per frame at 1632×918, with no prior border outliers.
+Rear remained 2016×1512. Both devices delivered 12 frames each
+through the regular Ubuntu PipeWire session and returned CAM0 to
+runtime suspend after close. The full BOOT hash matched and Wi-Fi
+and the default lower-speaker route remained available.
+
+The streaming receiver built with W=1 against the matching
+ARM64 kernel configuration. Ubuntu rootfs staging read back the
+replacement receiver, updated front preview and ARM64 provider.
+Both active images were near the black floor in the available
+scene, including the bounded rear torch test. Optical contrast is
+still unqualified for both cameras.

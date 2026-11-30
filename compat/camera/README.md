@@ -138,9 +138,9 @@ the parallel DMA input. The extent depends on the PACK12 flag.
 With it set, the handset wrote 922 rows at 2448 bytes per row.
 With it clear, it wrote 922 rows at 3264 bytes per row, with
 right-aligned 10-bit samples in little-endian 16-bit words.
-The sensor's reported image height is 918. Preserve space for the
-four extra rows and identify their position before cropping frames
-for an application.
+The sensor reports 918 active image rows. The first four DMA rows
+carry non-image data. Keep all 922 rows in the scratch buffer and
+skip the first four when returning the active image to V4L2 users.
 
 `capture=1` runs a bounded VC0 test using the stock common setup
 and the translated CAM0 DMA device. It holds a runtime PM reference
@@ -188,14 +188,14 @@ can be restored from its backup when rolling back the camera trial.
 Apply kernel patch `0015-media-g955n-csis1-videobuf2.patch` with the
 camera media fragment to select the videobuf2 modules. With those
 dependencies, the video node supports standard MMAP streaming and
-`read()` at 1632×922 in little-endian BG10. A CAM0 scratch buffer
+`read()` at 1632×918 in little-endian BG10. A CAM0 scratch buffer
 receives each frame before copying it into the queued V4L2 buffer.
 The sensor stays powered while frames are queued. The driver stops
 DMA before accessing the scratch buffer and releases camera resources
 when the queue stops or runs dry.
 
 Kernels built with the media core alone retain single-frame `read()`.
-The active-image crop and higher-rate streaming remain open.
+Higher-rate streaming remains open.
 
 ## Front-camera Wayland preview
 
