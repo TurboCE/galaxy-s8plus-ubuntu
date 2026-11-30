@@ -132,7 +132,22 @@ diff --git a/drivers/input/touchscreen/stmfts.c b/drivers/input/touchscreen/stmf
  		u8 *event = &sdata->data[i * STMFTS_EVENT_SIZE];
  
  		switch (event[0]) {
-@@ -300,16 +316,16 @@
+@@ -257,8 +273,13 @@
+ 			complete(&sdata->cmd_done);
+ 			fallthrough;
+ 
++		case STMFTS_EV_DEBUG:
++			/* Samsung's counted FIFO may also contain touch events. */
++			if (sdata->fts8cd56)
++				continue;
++			fallthrough;
++
+ 		case STMFTS_EV_NO_EVENT:
+-		case STMFTS_EV_DEBUG:
+ 			return;
+ 		}
+ 
+@@ -300,16 +321,16 @@
  static irqreturn_t stmfts_irq_handler(int irq, void *dev)
  {
  	struct stmfts_data *sdata = dev;
@@ -155,7 +170,7 @@ diff --git a/drivers/input/touchscreen/stmfts.c b/drivers/input/touchscreen/stmf
  
  	mutex_unlock(&sdata->mutex);
  	return IRQ_HANDLED;
-@@ -519,6 +535,72 @@
+@@ -519,6 +540,72 @@
  };
  ATTRIBUTE_GROUPS(stmfts_sysfs);
  
@@ -228,7 +243,7 @@ diff --git a/drivers/input/touchscreen/stmfts.c b/drivers/input/touchscreen/stmf
  static int stmfts_power_on(struct stmfts_data *sdata)
  {
  	int err;
-@@ -535,6 +617,14 @@
+@@ -535,6 +622,14 @@
  	 */
  	msleep(20);
  
@@ -243,7 +258,7 @@ diff --git a/drivers/input/touchscreen/stmfts.c b/drivers/input/touchscreen/stmf
  	err = i2c_smbus_read_i2c_block_data(sdata->client, STMFTS_READ_INFO,
  					    sizeof(reg), reg);
  	if (err < 0)
-@@ -590,6 +680,8 @@
+@@ -590,6 +685,8 @@
  	struct stmfts_data *sdata = data;
  
  	disable_irq(sdata->client->irq);
@@ -252,7 +267,7 @@ diff --git a/drivers/input/touchscreen/stmfts.c b/drivers/input/touchscreen/stmf
  	regulator_bulk_disable(ARRAY_SIZE(sdata->regulators),
  						sdata->regulators);
  }
-@@ -638,6 +730,7 @@
+@@ -638,6 +735,7 @@
  	i2c_set_clientdata(client, sdata);
  
  	sdata->client = client;
@@ -260,7 +275,7 @@ diff --git a/drivers/input/touchscreen/stmfts.c b/drivers/input/touchscreen/stmf
  	mutex_init(&sdata->mutex);
  	init_completion(&sdata->cmd_done);
  
-@@ -781,8 +874,11 @@
+@@ -781,8 +879,11 @@
  };
  
  #ifdef CONFIG_OF

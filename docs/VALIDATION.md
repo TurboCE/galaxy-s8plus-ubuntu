@@ -9255,3 +9255,22 @@ UPower reported wired input online, Qi input offline, and the
 battery at 99 percent and 0 W in the discharging state.
 Physical NFC tag reads and writes, Qi charging and positive
 wired charging current remain unverified.
+
+
+## 2026-11-30 — STMFTS counted FIFO parsing
+
+The Samsung FTS8CD56 driver reads the reported number of records
+from the controller. The 6.18 parser stopped at a ready, status
+or debug event, dropping subsequent records in the buffer. The
+Samsung source continues through its counted FIFO after these
+records. The new parser preserves that behavior for FTS8CD56 and
+retains the empty-record terminator.
+
+A C test executed the patched parser with ready, debug, press,
+status, motion and release records in one batch. Both command
+completions and all three contact reports passed. The generic
+STMFTS path and empty-record behavior also passed. The Linux
+6.18 ARM64 driver object built with W=1. Physical touch after
+boot and suspend still needs validation on the rebuilt BOOT.
+The controller error payload observed in the earlier resume
+log remains unresolved.

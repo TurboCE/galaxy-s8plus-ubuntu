@@ -3404,3 +3404,10 @@ standard udev camera paths for the reviewed camera stack.
   account can control the NFC adapter, which starts powered off.
 - Verified adapter control before and after RTC-woken suspend on the
   handset. Verified the configuration and binary in an offline ext4 image.
+
+
+## 2026-11-30 — Keep contacts queued with STMFTS status events
+
+- The Samsung FTS8CD56 parser continues through the counted FIFO
+  after ready, status and debug events. This preserves contacts and
+  releases that were read in the same transaction.
