@@ -3361,3 +3361,12 @@ standard udev camera paths for the reviewed camera stack.
 - Verified real color frames from the front camera after a normal reboot.
   The rear source negotiates and delivers frames. Its output remains
   black in the current test conditions and is still under investigation.
+
+## 2026-11-30 — Route rear Bayer pixels through the C3 raw output
+
+- The S5K2L2 supplies Bayer data to the Ubuntu V4L2 capture path
+  through the C3 raw output. The driver checks the selection before
+  rear stream start. The diagnostic sensor-only path is unchanged.
+- Verified both PipeWire streams and CAM0 idle power after a normal
+  reboot and RTC-woken suspend. Rear optical quality still needs a
+  known lit scene. Retained the verified raw-output module on the device.

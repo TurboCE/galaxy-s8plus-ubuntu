@@ -9032,3 +9032,32 @@ streaming is still unverified. No permissions were changed.
 Compiled the provider on ARM64 with warnings treated as
 errors and used the offline finalizer's hardware stager to
 read back the binary and both session service symlinks.
+
+## 2026-11-30 — Rear C3 output-path comparison
+
+The Samsung 33000 µs initial exposure converted to 0x061e for
+the verified Set B mode. Readback matched. The stock unity
+analog and digital gain values already matched on the handset.
+Initial exposure, rewriting unity gain, applying C3 mode 7, and
+adding the matching C3 master initialization did not produce
+useful rear luma. Each experiment returned to its verified
+baseline module before testing the next difference.
+
+Selecting raw Bayer output with the Samsung C3 debug-output
+control changed rear RAW10 samples from 0–2 to 60–66. The
+regular PipeWire client then read rear YUY2 luma spanning
+28–29, compared with fixed luma 16 previously. The final
+driver limits this selection to the rear V4L2 stream and verifies
+readback before enabling the stream. The 33000 µs exposure did
+not add useful contrast with the raw path, so it was reverted.
+The automated torch checks restored level 0 and did not show a
+clear optical response. A known lit scene is still needed before
+qualifying rear optical capture.
+
+The ARM64 replacement built with W=1 and was staged with the
+PipeWire provider in an offline Ubuntu rootfs. The installed
+handset preserved the full BOOT hash. On the same boot, the
+kernel logged s2idle entry and RTC wake IRQ 48 about 22 seconds
+later. Both cameras streamed after resume and released the
+CAM0 runtime power reference. Wi-Fi reconnected. The kernel
+reported one scan suppression during Wi-Fi recovery.

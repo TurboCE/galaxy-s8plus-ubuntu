@@ -415,3 +415,10 @@ and disables only the two unusable raw PipeWire nodes.
 The current integration uses the WirePlumber 0.4 configuration format.
 Moving to a different WirePlumber configuration format requires
 revalidating source discovery and camera permissions on that release.
+
+The rear V4L2 path selects the C3 raw Bayer output before streaming.
+This routes the S5K2L2 pixels to the Linux capture path for host color
+conversion. The companion firmware is still loaded and the four-lane
+CSI receiver configuration is unchanged. Verify the rear camera under
+a known lit scene when qualifying a build. Frame delivery and valid
+sample sizes alone do not establish useful optical output.

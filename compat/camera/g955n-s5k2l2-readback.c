@@ -119,10 +119,14 @@ static int g955n_rear_companion_stream(struct i2c_client *companion, bool enable
 	return state == enable ? 0 : -EIO;
 }
 
-static int g955n_rear_start(struct i2c_client *client, struct i2c_client *companion)
+static int g955n_rear_start(struct i2c_client *client, struct i2c_client *companion,
+			   bool raw_output)
 {
 	static const u8 start[] = { 0x01, 0x00, 0x01, 0x03 };
 	static const u8 mode[] = { 0x00, 0x42, 0x00, 0x07 };
+	/* Samsung C3 api_debug_out: forward Bayer for host processing. */
+	static const u8 raw[] = { 0x00, 0x3a, 0x00, 0x99 };
+	u16 output;
 	int ret;
 
 	ret = g955n_rear_setfile(client, s5k2l2_global, ARRAY_SIZE(s5k2l2_global));
@@ -133,6 +137,16 @@ static int g955n_rear_start(struct i2c_client *client, struct i2c_client *compan
 	if (companion) {
 		/* Samsung's companion mode 7 is 2016x1512 at 30 fps. */
 		ret = g955n_rear_write(companion, mode, sizeof(mode));
+		if (!ret && raw_output) {
+			ret = g955n_rear_write(companion, raw, sizeof(raw));
+			if (!ret)
+				ret = g955n_rear_companion_read(companion, 0x003a, &output);
+			if (!ret && output != 0x0099)
+				ret = -EIO;
+			if (ret)
+				return dev_err_probe(&companion->dev, ret,
+						     "could not select RAW Bayer output\n");
+		}
 		if (!ret)
 			ret = g955n_rear_companion_stream(companion, true);
 		if (ret)
@@ -173,7 +187,7 @@ static int g955n_rear_test_stream(struct i2c_client *client, struct i2c_client *
 	unsigned int i, changes = 0;
 	int ret, off;
 
-	ret = g955n_rear_start(client, companion);
+	ret = g955n_rear_start(client, companion, false);
 	if (!ret) {
 		for (i = 0; i < 50; i++) {
 			ret = g955n_rear_frame_count(client, &count);
@@ -720,7 +734,7 @@ static int g955n_rear_video_stream(struct v4l2_subdev *sd, int enable)
 	if (!ret)
 		ret = g955n_c3_check(&client->dev, companion, true);
 	if (!ret) {
-		ret = g955n_rear_start(client, companion);
+		ret = g955n_rear_start(client, companion, true);
 		if (ret)
 			g955n_rear_stop(client, companion);
 	}
