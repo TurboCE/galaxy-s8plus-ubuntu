@@ -15,8 +15,12 @@
 
 #define S2MM005_FUNC_STATE	0x0020
 #define S2MM005_LP_STATE	0x0060
+#define S2MM005_RX_DP_MODE	0x0560
+#define S2MM005_RX_DP_ENTER	0x0580
 #define S2MM005_RX_DP_ATTENTION	0x05c0
 #define S2MM005_RX_DP_STATUS	0x0600
+#define S2MM005_RX_DP_CONFIGURE	0x0620
+#define S2MM005_PD_OBJECTS	GENMASK(2, 0)
 #define S2MM005_PD_STATE	GENMASK(7, 0)
 #define S2MM005_PD_SINK_READY	21
 #define S2MM005_ATTACH_DONE	BIT(24)
@@ -76,34 +80,34 @@ static ssize_t port_status_show(struct device *dev, struct device_attribute *att
 }
 static DEVICE_ATTR_RO(port_status);
 
-static int s2mm005_read_dp_status(struct i2c_client *client, u16 reg,
-				 unsigned int command, unsigned int type, u32 *status)
+static int s2mm005_read_dp_vdm(struct i2c_client *client, u16 reg,
+			      unsigned int command, unsigned int type, u32 *vdo)
 {
 	/* The firmware mailboxes start with a 32-bit PD header. */
 	__le32 data[3];
 	u32 vdm;
 	int ret;
 
-	ret = s2mm005_read(client, reg, data, sizeof(data));
+	ret = s2mm005_read(client, reg, data, vdo ? sizeof(data) : 2 * sizeof(data[0]));
 	if (ret)
 		return ret;
 
 	vdm = le32_to_cpu(data[1]);
 	if (!PD_VDO_SVDM(vdm) || PD_VDO_VID(vdm) != USB_TYPEC_DP_SID ||
 	    PD_VDO_CMD(vdm) != command || PD_VDO_CMDT(vdm) != type ||
-	    !PD_VDO_OPOS(vdm))
+	    (command != CMD_DISCOVER_MODES && !PD_VDO_OPOS(vdm)) ||
+	    FIELD_GET(S2MM005_PD_OBJECTS, le32_to_cpu(data[0])) < (vdo ? 2 : 1))
 		return -ENODATA;
 
-	*status = le32_to_cpu(data[2]);
+	if (vdo)
+		*vdo = le32_to_cpu(data[2]);
 	return 0;
 }
 
-static ssize_t dp_vdm_status_show(struct device *dev,
-				  struct device_attribute *attr, char *buf)
+static int s2mm005_check_dp_attachment(struct i2c_client *client)
 {
-	struct i2c_client *client = to_i2c_client(dev);
-	u32 state, reply = 0, attention = 0;
-	int ret, reply_ret, attention_ret;
+	u32 state;
+	int ret;
 
 	ret = s2mm005_read_state(client, S2MM005_FUNC_STATE, &state);
 	if (ret)
@@ -111,13 +115,27 @@ static ssize_t dp_vdm_status_show(struct device *dev,
 	if (!(state & S2MM005_ATTACH_DONE) || !(state & S2MM005_IS_DFP))
 		return -ENODATA;
 
+	return 0;
+}
+
+static ssize_t dp_vdm_status_show(struct device *dev,
+				  struct device_attribute *attr, char *buf)
+{
+	struct i2c_client *client = to_i2c_client(dev);
+	u32 reply = 0, attention = 0;
+	int ret, reply_ret, attention_ret;
+
+	ret = s2mm005_check_dp_attachment(client);
+	if (ret)
+		return ret;
+
 	/* These mailboxes can retain old messages and do not report live HPD. */
-	reply_ret = s2mm005_read_dp_status(client, S2MM005_RX_DP_STATUS,
-					   DP_CMD_STATUS_UPDATE, CMDT_RSP_ACK, &reply);
+	reply_ret = s2mm005_read_dp_vdm(client, S2MM005_RX_DP_STATUS,
+					DP_CMD_STATUS_UPDATE, CMDT_RSP_ACK, &reply);
 	if (reply_ret && reply_ret != -ENODATA)
 		return reply_ret;
-	attention_ret = s2mm005_read_dp_status(client, S2MM005_RX_DP_ATTENTION,
-					       CMD_ATTENTION, CMDT_INIT, &attention);
+	attention_ret = s2mm005_read_dp_vdm(client, S2MM005_RX_DP_ATTENTION,
+					    CMD_ATTENTION, CMDT_INIT, &attention);
 	if (attention_ret && attention_ret != -ENODATA)
 		return attention_ret;
 
@@ -129,9 +147,39 @@ static ssize_t dp_vdm_status_show(struct device *dev,
 }
 static DEVICE_ATTR_RO(dp_vdm_status);
 
+static ssize_t dp_vdm_negotiation_show(struct device *dev,
+				       struct device_attribute *attr, char *buf)
+{
+	struct i2c_client *client = to_i2c_client(dev);
+	int ret, mode_ret, enter_ret, configure_ret;
+	u32 capability = 0;
+
+	ret = s2mm005_check_dp_attachment(client);
+	if (ret)
+		return ret;
+
+	mode_ret = s2mm005_read_dp_vdm(client, S2MM005_RX_DP_MODE,
+				       CMD_DISCOVER_MODES, CMDT_RSP_ACK, &capability);
+	if (mode_ret && mode_ret != -ENODATA)
+		return mode_ret;
+	enter_ret = s2mm005_read_dp_vdm(client, S2MM005_RX_DP_ENTER,
+					CMD_ENTER_MODE, CMDT_RSP_ACK, NULL);
+	if (enter_ret && enter_ret != -ENODATA)
+		return enter_ret;
+	configure_ret = s2mm005_read_dp_vdm(client, S2MM005_RX_DP_CONFIGURE,
+					    DP_CMD_CONFIGURE, CMDT_RSP_ACK, NULL);
+	if (configure_ret && configure_ret != -ENODATA)
+		return configure_ret;
+
+	return sysfs_emit(buf, "mode_ack=%u capability_vdo=0x%08x enter_ack=%u configure_ack=%u\n",
+			  !mode_ret, capability, !enter_ret, !configure_ret);
+}
+static DEVICE_ATTR_RO(dp_vdm_negotiation);
+
 static struct attribute *s2mm005_status_attrs[] = {
 	&dev_attr_port_status.attr,
 	&dev_attr_dp_vdm_status.attr,
+	&dev_attr_dp_vdm_negotiation.attr,
 	NULL,
 };
 ATTRIBUTE_GROUPS(s2mm005_status);

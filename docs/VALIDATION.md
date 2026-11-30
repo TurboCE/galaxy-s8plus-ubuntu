@@ -15,6 +15,12 @@ parser with a valid VDM, six invalid headers and an I2C error. The
 firmware mailbox reads, pin assignment, live HPD and an HDMI display
 mode still need handset evidence.
 
+An updated ARM64 `W=1` build added the Discover Modes capability and
+Enter Mode/Configure acknowledgement snapshots. A host test covered
+those three valid responses, a missing data object, a NAK, a zero
+object position on a Status response and an I2C transfer failure. The
+snapshots do not change Type-C pin assignment.
+
 ## 2026-12-01 — powered USB-C dock
 
 - After replacing the S2MM005 status module and rebooting the retained

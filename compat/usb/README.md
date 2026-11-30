@@ -60,9 +60,12 @@ attribute:
 
 ```sh
 cat /sys/bus/i2c/drivers/g955n-s2mm005-status/*-0033/dp_vdm_status
+cat /sys/bus/i2c/drivers/g955n-s2mm005-status/*-0033/dp_vdm_negotiation
 ```
 
-The validity flags identify messages with the expected VDM header. The
+The negotiation snapshot reports the Discover Modes capability and the
+Enter Mode and Configure acknowledgements. The validity flags identify
+messages with the expected VDM header and object count. The
 mailboxes can retain replies from earlier attachments. Compare successive
 reads during a known plug/unplug sequence. The attribute performs no
 firmware commands and does not drive the live HPD state.

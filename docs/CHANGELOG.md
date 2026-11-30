@@ -6,6 +6,10 @@
   S2MM005 status driver. This gives the native USB-C display bring-up
   a read-only way to inspect firmware responses and their HPD bits.
 
+- Extend the read-only DP firmware diagnostics to identify Discover
+  Modes, Enter Mode and Configure ACKs, and require the expected minimum
+  firmware object count before decoding a payload.
+
 ## 2026-12-01 — powered USB-C dock
 
 - Let S2MM005 select the DWC3 host role during a dry `SNK_Ready` DFP
