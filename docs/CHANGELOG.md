@@ -3513,3 +3513,7 @@ standard udev camera paths for the reviewed camera stack.
 - Match Samsung's FTS8CD56 event ID decoding and retain complete,
   byte-delimited records for controller errors. Verified recovery
   into Ubuntu and compared the full BOOT against the retained backup.
+
+- Booted the FTS8CD56 event decoding change on the SM-G955N and
+  retained it after the RTC resume and desktop regression checks.
+  The raw controller error still occurs and is recorded separately.

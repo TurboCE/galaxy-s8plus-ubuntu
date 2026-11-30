@@ -9671,3 +9671,37 @@ also passed. The updated driver object cross-compiled for AArch64
 with W=1. The running GNOME Wayland session still held a KMS card
 and a render node, with PipeWire and WirePlumber active. Physical
 touch after suspend with the updated driver remains unverified.
+
+
+### Boot and suspend trial of the FTS8CD56 event decoder
+
+Rebuilt the retained 6.18 source with only the STMFTS decoder changed.
+The base Image matched the running BOOT, the kernel configuration
+and exported symbol list matched, and the new package preserved the
+embedded device tree, ramdisk and outer Samsung device tree. TWRP
+recovery entered automatically, captured a fresh full BOOT backup,
+and verified the trial BOOT readback and protected partitions.
+
+Ubuntu started with STMFTS registered as a touchscreen. It resumed
+into the same boot after 19.89 seconds of RTC-woken s2idle. After
+resume, the DSI connector was connected, Wi-Fi fetched the Noble
+InRelease over HTTPS, and both cameras delivered twelve nonempty
+YUY2 frames each through PipeWire. Bottom-speaker playback of silence
+and microphone capture ran together for 183296 captured frames.
+The test used the ordinary session and discarded the sample data.
+The trial timer was removed and the full retained BOOT readback
+matched the recorded hash.
+
+The new log captured the complete record 0f ba d0 00 c0 de 00 00 at
+boot and after wake. Byte zero is the genuine controller error ID,
+so correcting event classification does not resolve this warning.
+Samsung uses B6 00 2C 48 for interrupt enable on this chip and
+reissues SENSEON during reinitialization after reset. Either command
+must be evaluated in the handset startup sequence before changing it.
+The current kernel lacks I2C tracepoints. Physical touch and touch
+login with the retained image require separate observation.
+
+The checkpoint initially flagged one Broadcom flow-ring deletion
+timeout before the suspend entry. Wi-Fi associated again and fetched
+the InRelease after resume. Wi-Fi recovery on this run does not
+qualify disappearance of the flow-ring timeout.
