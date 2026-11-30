@@ -614,6 +614,23 @@ case " $("$BB" cat /proc/cmdline) " in
         [ -n "$diag_pid" ] || stop 'Rear camera ID requires USB diagnostics'
         [ "$("$BB" tr -d '\000' </proc/device-tree/soc@0/decon-handoff@12860000/status)" = disabled ] ||
             stop 'Rear camera ID requires DECON handoff disabled'
+        case " $("$BB" cat /proc/cmdline) " in
+            *" g955n.rear_camera_buffer=1 "*)
+                if ! "$BB" insmod /bin/g955n-cam0-clock.ko; then
+                    stop 'Rear camera CAM0 clock module load failed'
+                fi
+                if ! "$BB" insmod /bin/g955n-csis1-buffer-test.ko rear_geometry=1; then
+                    stop 'Rear camera buffer module load failed'
+                fi
+                for attempt in 1 2 3 4 5; do
+                    if "$BB" dmesg | "$BB" grep -q 'CAM0 translated and unmapped all .* 8 MiB rear camera buffer'; then
+                        stop 'Read-only check complete'
+                    fi
+                    "$BB" sleep 0.2
+                done
+                stop 'Rear camera buffer mapping did not qualify'
+                ;;
+        esac
         log 'Starting rear camera sensor identification'
         case " $("$BB" cat /proc/cmdline) " in
             *" g955n.rear_camera_companion=1 "*)
@@ -634,6 +651,17 @@ case " $("$BB" cat /proc/cmdline) " in
             case "$module: $("$BB" cat /proc/cmdline) " in
                 g955n-s5k2l2-readback:*" g955n.rear_camera_link=1 "*)
                     set -- rear_link=1
+                    rear_armed='CSIS0 armed with all virtual-channel DMA disabled'
+                    case " $("$BB" cat /proc/cmdline) " in
+                        *" g955n.rear_camera_capture=1 "*)
+                            if ! "$BB" insmod /bin/g955n-cam0-clock.ko ||
+                               ! "$BB" insmod /bin/g955n-csis1-buffer-test.ko; then
+                                stop 'Rear camera DMA providers failed to load'
+                            fi
+                            set -- rear_capture=1
+                            rear_armed='VC0 waiting for first CSI frame with DMA disabled'
+                            ;;
+                    esac
                     case " $("$BB" cat /proc/cmdline) " in
                         *" g955n.rear_camera_companion_link=1 "*) set -- "$@" rear_wait_firmware=1 ;;
                     esac
@@ -644,7 +672,7 @@ case " $("$BB" cat /proc/cmdline) " in
                     rear_link_pid=$!
                     ready=no
                     for attempt in 1 2 3 4 5 6 7 8 9 10; do
-                        if "$BB" dmesg | "$BB" grep -q 'CSIS0 armed with all virtual-channel DMA disabled'; then
+                        if "$BB" dmesg | "$BB" grep -q "$rear_armed"; then
                             ready=yes
                             break
                         fi

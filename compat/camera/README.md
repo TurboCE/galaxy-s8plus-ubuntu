@@ -319,6 +319,21 @@ On the tested phone `g955n.rear_camera_double_cam_bus=1`
 selects 266.5 MHz for the reception window. Six consecutive
 frames were received without receiver errors at this setting.
 
+For a rear buffer mapping check, select the sole CAM0 buffer-test
+DT consumer and disable the front CSIS consumer. Include
+`g955n-cam0-clock` and `g955n-csis1-buffer-test`, and boot the
+read-only ID trial with `g955n.rear_camera_buffer=1`. CAM0 maps
+8 MiB as one contiguous IOVA and checks every backing page.
+This check powers neither sensor.
+
+The opt-in `g955n.rear_camera_capture=1` trial uses the same
+single-owner DT and also needs the full combined companion
+link configuration. It holds CAM0 active, maps the 8 MiB
+buffer, and only enables VC0 DMA after a complete CSI frame.
+The kernel checks DMA completion, stop acknowledgement and
+RAW10 buffer bounds before releasing the mapping. Reboot to
+recovery is required if DMA stop cannot be proved.
+
 Cross-check those board assignments against the Samsung
 `exynos8895-dream2lte_common.dtsi` and
 `fimc-is-device-module-2l2.c` before enabling sensor power.

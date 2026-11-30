@@ -8661,3 +8661,38 @@ errors and every DMA channel disabled. CAM clocks returned to
 stream off and the supply snapshot showed its rails disabled.
 This qualifies packet reception. Pixel DMA and a rear V4L2
 device remain outside these trials.
+
+
+## 2026-11-30 — Rear RAW10 buffer aperture and VC0 diagnostics
+
+The rear 2016×1512 RAW10 mode requires more than the 4 MiB
+reserved by the front-only diagnostic. With the front node
+disabled and the buffer-test node as the single CAM0 owner,
+the standard noncontiguous DMA allocator provided one 8 MiB
+IOVA. All 2048 IOVA pages translated to the expected physical
+pages. Both IOVA boundaries were unmapped afterward. The
+buffer-only trial left the sensors powered off.
+
+The separate capture trial holds the CAM0 supplier active,
+checks the mapped pages and all eight VC0 slot addresses, and
+waits for a receiver frame-end before arming DMA. Capture
+checks the completed frame, the abort acknowledgement and the
+trailing sentinel, preserving the mapping if the engine fails
+to stop.
+
+On the first capture boot the I2C ID was 0x73c3, but the first
+SPI1 ID was 0x00c3. The safety check stopped before uploading
+firmware or enabling pixel DMA. The companion rails turned
+off and the receiver timed out waiting for its first frame.
+The bounded SPI1 readback retry still requires the full chip
+ID before firmware access.
+
+The repeat read the correct SPI1 ID, matched C3 SRAM CRC
+0xca772198, and armed VC0 after the first receiver frame-end.
+The engine reported two completions with DMA error status
+zero. Abort was acknowledged and output became inactive.
+The 16-bit container held 1512 written rows at 4032 bytes
+per row. The tail sentinel was intact, first-frame samples
+varied, and none exceeded 10 bits. The companion and sensor
+then stopped and powered down. The test did not publish a
+rear V4L2 device or capture compressed color video.

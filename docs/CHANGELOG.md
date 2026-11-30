@@ -3280,3 +3280,12 @@ repeated MMIO conflict in the recovery boot log. The build is opt-in via
   chip's checksum and verified its firmware-start signature.
 - Added bounded rear sensor and companion streaming with DMA
   disabled and stock virtual-channel configuration.
+
+
+## 2026-11-30 — Check the rear RAW10 DMA aperture
+
+- Verified an 8 MiB CAM0 aperture backed by noncontiguous pages
+  with exactly one enabled CAM0 consumer.
+- Added an isolated VC0 capture trial with translated slot
+  validation, bounded RAW10 extent checking and verified stop
+  before buffer release.

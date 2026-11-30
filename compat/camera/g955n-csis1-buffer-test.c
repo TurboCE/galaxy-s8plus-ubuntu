@@ -6,9 +6,52 @@
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
+#include <linux/scatterlist.h>
 #include <linux/sizes.h>
 
 #define CSIS_TEST_SIZE	SZ_4M
+#define CSIS_REAR_TEST_SIZE SZ_8M
+
+static bool rear_geometry;
+module_param(rear_geometry, bool, 0400);
+MODULE_PARM_DESC(rear_geometry, "Check a translated buffer sized for the rear RAW10 mode");
+
+static int g955n_camera_rear_buffer(struct device *dev, struct iommu_domain *domain)
+{
+	struct sg_page_iter page;
+	struct sg_table *table;
+	unsigned long offset = 0;
+	dma_addr_t iova;
+	int ret = -EIO;
+
+	table = dma_alloc_noncontiguous(dev, CSIS_REAR_TEST_SIZE, DMA_FROM_DEVICE, GFP_KERNEL, 0);
+	if (!table)
+		return -ENOMEM;
+
+	iova = sg_dma_address(table->sgl);
+	if (table->nents != 1 || sg_dma_len(table->sgl) != CSIS_REAR_TEST_SIZE ||
+	    !iova || !IS_ALIGNED(iova, 16) || iova > U32_MAX - (CSIS_REAR_TEST_SIZE - 1))
+		goto free;
+
+	for_each_sgtable_page(table, &page, 0) {
+		if (offset >= CSIS_REAR_TEST_SIZE ||
+		    iommu_iova_to_phys(domain, iova + offset) != page_to_phys(sg_page_iter_page(&page)))
+			goto free;
+		offset += PAGE_SIZE;
+	}
+	if (offset == CSIS_REAR_TEST_SIZE)
+		ret = 0;
+free:
+	dma_free_noncontiguous(dev, CSIS_REAR_TEST_SIZE, table, DMA_FROM_DEVICE);
+	if (!ret && (iommu_iova_to_phys(domain, iova) ||
+		     iommu_iova_to_phys(domain, iova + CSIS_REAR_TEST_SIZE - PAGE_SIZE)))
+		ret = -EIO;
+	if (!ret)
+		dev_info(dev, "CAM0 translated and unmapped all %lu pages of the 8 MiB rear camera buffer\n",
+			 offset / PAGE_SIZE);
+	return ret;
+}
+
 
 static int g955n_csis1_buffer_probe(struct platform_device *pdev)
 {
@@ -28,6 +71,8 @@ static int g955n_csis1_buffer_probe(struct platform_device *pdev)
 	ret = dma_set_mask_and_coherent(dev, DMA_BIT_MASK(32));
 	if (ret)
 		return ret;
+	if (rear_geometry)
+		return g955n_camera_rear_buffer(dev, domain);
 	pages = alloc_pages(GFP_KERNEL | __GFP_NOWARN | __GFP_ZERO, get_order(CSIS_TEST_SIZE));
 	if (!pages)
 		return -ENOMEM;

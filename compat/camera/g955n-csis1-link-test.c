@@ -8,6 +8,7 @@
 #include <linux/clk.h>
 #include <linux/delay.h>
 #include <linux/dma-mapping.h>
+#include <linux/highmem.h>
 #include <linux/iommu.h>
 #include <linux/io.h>
 #include <linux/iopoll.h>
@@ -22,14 +23,15 @@
 #include <linux/pm_runtime.h>
 #include <linux/property.h>
 #include <linux/regmap.h>
+#include <linux/scatterlist.h>
 #include <linux/sizes.h>
+#include <linux/vmalloc.h>
 
 #if !defined(G955N_CSIS_LINK_ONLY) && IS_ENABLED(CONFIG_MEDIA_CONTROLLER) && \
 	IS_REACHABLE(CONFIG_VIDEO_DEV) && \
 	IS_REACHABLE(CONFIG_V4L2_FWNODE)
 #define G955N_CSIS1_MEDIA
 #include <linux/uaccess.h>
-#include <linux/vmalloc.h>
 #include <media/v4l2-async.h>
 #include <media/v4l2-device.h>
 #include <media/v4l2-fh.h>
@@ -146,6 +148,10 @@
 #define CSIS_DMA_HEIGHT		922
 #define CSIS_VIDEO_BYTES	(CSIS_WIDTH * CSIS_DMA_HEIGHT * sizeof(u16))
 #define CSIS_BUFFER_BYTES	SZ_4M
+#define CSIS_REAR_WIDTH		2016
+#define CSIS_REAR_HEIGHT	1512
+#define CSIS_REAR_MAX_ROWS	(CSIS_REAR_HEIGHT + 32)
+#define CSIS_REAR_BUFFER_BYTES SZ_8M
 #define CSIS_DMA_SENTINEL	0xa5
 
 static bool rear_link;
@@ -157,6 +163,10 @@ MODULE_PARM_DESC(rear_wait_firmware, "Allow for the 73C3 SRAM upload during the 
 static bool rear_double_bus;
 module_param(rear_double_bus, bool, 0400);
 MODULE_PARM_DESC(rear_double_bus, "Compare rear CSIS0 reception at 266.5 MHz");
+static bool rear_capture;
+module_param(rear_capture, bool, 0400);
+MODULE_PARM_DESC(rear_capture, "Check rear CSIS0 RAW10 writes to a translated buffer");
+
 
 static bool clock_status;
 module_param(clock_status, bool, 0400);
@@ -348,7 +358,7 @@ static int g955n_csis1_dma_common(struct regmap *pmu, struct csis_capture *reque
 	if (!ret)
 		pr_info(KBUILD_MODNAME ": stock CSISx4 DMA common settings read back\n");
 	if (!ret && request)
-		ret = g955n_csis1_test(pmu, request, false);
+		ret = g955n_csis1_test(pmu, request, rear_capture);
 	if (capture_unsafe)
 		goto unmap;
 
@@ -413,7 +423,7 @@ static const struct csis_link_profile front_link = {
 static const struct csis_link_profile back_link = {
 	.phy = csis0_phy, .num_phy = ARRAY_SIZE(csis0_phy),
 	.version = CSIS0_VER_SM_G955N,
-	.width = 2016, .height = 1512, .hs_settle = 11, .lanes = 4,
+	.width = CSIS_REAR_WIDTH, .height = CSIS_REAR_HEIGHT, .hs_settle = 11, .lanes = 4,
 	.interleave = CSIS_INTERLEAVE_VC_DT,
 	.phy_flags = CSIS_PHY_BYTE_CLOCK, .common_flags = CSIS_CMN_DESKEW,
 };
@@ -568,16 +578,32 @@ static int g955n_csis1_observe(void __iomem *regs, bool rear)
 	return i == polls ? -ETIMEDOUT : 0;
 }
 
+static void g955n_csis_sync_for_cpu(struct device *dev, struct sg_table *table,
+				   dma_addr_t iova, u8 *pixels)
+{
+	if (table) {
+		dma_sync_sgtable_for_cpu(dev, table, DMA_BIDIRECTIONAL);
+		invalidate_kernel_vmap_range(pixels, CSIS_REAR_BUFFER_BYTES);
+	} else {
+		dma_sync_single_for_cpu(dev, iova, CSIS_BUFFER_BYTES, DMA_BIDIRECTIONAL);
+	}
+}
+
 static int g955n_csis1_grab_frame(void __iomem *regs, struct csis_capture *request,
                                  struct device *dev, dma_addr_t iova, u8 *pixels,
-                                 unsigned int stride, unsigned int frame_bytes)
+                                 unsigned int stride, unsigned int frame_bytes,
+				 struct sg_table *table)
 {
+	const unsigned int buffer_bytes = table ? CSIS_REAR_BUFFER_BYTES : CSIS_BUFFER_BYTES;
+	const unsigned int min_rows = table ? CSIS_REAR_HEIGHT : CSIS_DMA_HEIGHT;
+	const unsigned int max_rows = frame_bytes / stride;
 	u32 events = 0, rx_source, dma_error, status;
 	unsigned int i;
 	int ret, stopped;
 
 	ret = readl_poll_timeout(regs + CSIS_INTERRUPT_SOURCE, status,
-				 status & CSIS_VC0_END, 150, 2000000);
+				 status & CSIS_VC0_END, 500,
+				 table ? 90000000 : 2000000);
 	if (ret)
 		return ret;
 	if (!request->frame)
@@ -630,17 +656,17 @@ static int g955n_csis1_grab_frame(void __iomem *regs, struct csis_capture *reque
 		pr_info(KBUILD_MODNAME ": VC0 DMA abort acknowledged and output inactive\n");
 	if (events & CSIS_DMA_VC0_END) {
 		unsigned int lines = 0;
-		unsigned int extent = CSIS_BUFFER_BYTES;
+		unsigned int extent = buffer_bytes;
 
-		dma_sync_single_for_cpu(dev, iova, CSIS_BUFFER_BYTES, DMA_BIDIRECTIONAL);
+		g955n_csis_sync_for_cpu(dev, table, iova, pixels);
 		for (i = 0; i < frame_bytes; i += stride)
 			if (memchr_inv(pixels + i, CSIS_DMA_SENTINEL, stride))
 				lines++;
 		while (extent && pixels[extent - 1] == CSIS_DMA_SENTINEL)
 			extent--;
-		if (lines != CSIS_DMA_HEIGHT || extent > frame_bytes) {
-			pr_err(KBUILD_MODNAME ": VC0 DMA extent failed: %u/%u rows, %u bytes (expected at most %u)\n",
-			       lines, CSIS_DMA_HEIGHT, extent, frame_bytes);
+		if (lines < min_rows || lines > max_rows || extent > frame_bytes) {
+			pr_err(KBUILD_MODNAME ": VC0 DMA extent failed: %u rows (expected %u-%u), %u bytes (expected at most %u)\n",
+			       lines, min_rows, max_rows, extent, frame_bytes);
 			ret = -EIO;
 		} else if (!request->frame) {
 			pr_info(KBUILD_MODNAME ": VC0 RAW10 %u rows at %u bytes per row, tail intact\n",
@@ -651,7 +677,7 @@ static int g955n_csis1_grab_frame(void __iomem *regs, struct csis_capture *reque
 			unsigned int outside = 0;
 			u16 minimum = U16_MAX, maximum = 0;
 
-			for (i = 0; i < frame_bytes / sizeof(*samples); i++) {
+			for (i = 0; i < min_rows * stride / sizeof(*samples); i++) {
 				u16 value = le16_to_cpu(samples[i]);
 
 				outside += value > GENMASK(9, 0);
@@ -671,7 +697,7 @@ static int g955n_csis1_grab_frame(void __iomem *regs, struct csis_capture *reque
 	if (request->frame && (events & CSIS_DMA_ERRORS) == CSIS_DMA_FIFO_EVENT &&
 	    (events & CSIS_DMA_ABORT_DONE) && !(events & CSIS_DMA_VC0_END) &&
 	    !dma_error && !(rx_source & CSIS_RX_ERRORS)) {
-		dma_sync_single_for_cpu(dev, iova, CSIS_BUFFER_BYTES, DMA_BIDIRECTIONAL);
+		g955n_csis_sync_for_cpu(dev, table, iova, pixels);
 		return -EAGAIN;
 	}
 	if ((events & CSIS_DMA_ERRORS) || (rx_source & CSIS_RX_ERRORS)) {
@@ -688,15 +714,18 @@ static int g955n_csis1_capture(void __iomem *regs, struct csis_capture *request)
 	static const unsigned int offsets[] = {
 		CSIS_DMA0_FMT, CSIS_DMA0_SKIP, CSIS_DMA0_RESOL, CSIS_DMA0_SEQ, CSIS_DMA_DATA_CTRL,
 	};
-	const u32 settings[] = { request->pack12 ? CSIS_DMA_PACK12 : 0, 0, CSIS_WIDTH, 0xff, BIT(0) };
-	const unsigned int stride = CSIS_WIDTH * (request->pack12 ? 3 : 4) / 2;
-	const unsigned int frame_bytes = CSIS_DMA_HEIGHT * stride;
+	const unsigned int width = rear_capture ? CSIS_REAR_WIDTH : CSIS_WIDTH;
+	const unsigned int rows = rear_capture ? CSIS_REAR_MAX_ROWS : CSIS_DMA_HEIGHT;
+	const unsigned int stride = width * (request->pack12 ? 3 : 4) / 2;
+	const unsigned int frame_bytes = rows * stride;
+	const u32 settings[] = { request->pack12 ? CSIS_DMA_PACK12 : 0, 0, width, 0xff, BIT(0) };
 	u32 saved[ARRAY_SIZE(offsets)], addr[CSIS_DMA_ADDR_COUNT];
 	struct platform_device *pdev, *cam0;
 	struct iommu_domain *domain;
 	struct device_node *node;
 	struct device *dev;
-	struct page *pages;
+	struct sg_table *table = NULL;
+	struct page *pages = NULL;
 	dma_addr_t iova;
 	u8 *pixels;
 	unsigned int i, retries = 0;
@@ -741,6 +770,38 @@ static int g955n_csis1_capture(void __iomem *regs, struct csis_capture *request)
 	}
 	pr_info(KBUILD_MODNAME ": CAM0 System MMU active for VC0 DMA\n");
 	ret = -ENOMEM;
+	if (rear_capture) {
+		struct sg_page_iter page;
+		unsigned long offset = 0;
+
+		table = dma_alloc_noncontiguous(dev, CSIS_REAR_BUFFER_BYTES,
+						DMA_BIDIRECTIONAL, GFP_KERNEL, 0);
+		if (!table)
+			goto suspend_cam0;
+		pixels = dma_vmap_noncontiguous(dev, CSIS_REAR_BUFFER_BYTES, table);
+		if (!pixels)
+			goto free_table;
+		iova = sg_dma_address(table->sgl);
+		ret = -ERANGE;
+		if (table->nents != 1 || sg_dma_len(table->sgl) != CSIS_REAR_BUFFER_BYTES ||
+		    !iova || !IS_ALIGNED(iova, 16) ||
+		    iova > U32_MAX - (CSIS_REAR_BUFFER_BYTES - 1))
+			goto unmap;
+		for_each_sgtable_page(table, &page, 0) {
+			if (offset >= CSIS_REAR_BUFFER_BYTES ||
+			    iommu_iova_to_phys(domain, iova + offset) !=
+			    page_to_phys(sg_page_iter_page(&page)))
+				goto unmap;
+			offset += PAGE_SIZE;
+		}
+		if (offset != CSIS_REAR_BUFFER_BYTES)
+			goto unmap;
+		memset(pixels, CSIS_DMA_SENTINEL, CSIS_REAR_BUFFER_BYTES);
+		flush_kernel_vmap_range(pixels, CSIS_REAR_BUFFER_BYTES);
+		dma_sync_sgtable_for_device(dev, table, DMA_BIDIRECTIONAL);
+		goto configure;
+	}
+
 	pages = alloc_pages(GFP_KERNEL | __GFP_NOWARN, get_order(CSIS_BUFFER_BYTES));
 	if (!pages)
 		goto suspend_cam0;
@@ -757,6 +818,7 @@ static int g955n_csis1_capture(void __iomem *regs, struct csis_capture *request)
 		if (iommu_iova_to_phys(domain, iova + i) != page_to_phys(pages) + i)
 			goto unmap;
 
+configure:
 	for (i = 0; i < ARRAY_SIZE(offsets); i++)
 		saved[i] = readl(regs + offsets[i]);
 	for (i = 0; i < CSIS_DMA_ADDR_COUNT; i++)
@@ -783,7 +845,7 @@ static int g955n_csis1_capture(void __iomem *regs, struct csis_capture *request)
 		streaming = true;
 	}
 	for (;;) {
-		ret = g955n_csis1_grab_frame(regs, request, dev, iova, pixels, stride, frame_bytes);
+		ret = g955n_csis1_grab_frame(regs, request, dev, iova, pixels, stride, frame_bytes, table);
 		if (capture_unsafe) {
 			if (streaming)
 				request->stream(request, false);
@@ -816,10 +878,17 @@ restore:
 	for (i = 0; i < ARRAY_SIZE(offsets); i++)
 		writel(saved[i], regs + offsets[i]);
 unmap:
+	if (table) {
+		dma_vunmap_noncontiguous(dev, pixels);
+		goto free_table;
+	}
 	dma_unmap_page(dev, iova, CSIS_BUFFER_BYTES, DMA_BIDIRECTIONAL);
 free:
 	memzero_explicit(pixels, CSIS_BUFFER_BYTES);
 	__free_pages(pages, get_order(CSIS_BUFFER_BYTES));
+	goto suspend_cam0;
+free_table:
+	dma_free_noncontiguous(dev, CSIS_REAR_BUFFER_BYTES, table, DMA_BIDIRECTIONAL);
 suspend_cam0:
 	pm_runtime_put_sync(&cam0->dev);
 put_cam0:
@@ -1494,7 +1563,7 @@ static int __init g955n_csis1_link_test(void)
 {
 	struct csis_capture request = { .pack12 = raw10_pack12 };
 	int modes = clock_status + dma_common_status + dma_common_setup + capture + rear_link +
-		    !!clock_register;
+		    rear_capture + !!clock_register;
 	int ret;
 
 #ifdef G955N_CSIS1_MEDIA
@@ -1506,17 +1575,20 @@ static int __init g955n_csis1_link_test(void)
 #endif
 	if (modes > 1 || (clock_register && !g955n_csis1_has_clock_register(clock_register)))
 		return -EINVAL;
-	if ((rear_wait_firmware || rear_double_bus) && !rear_link)
+	if ((rear_wait_firmware || rear_double_bus) && !rear_link && !rear_capture)
 		return -EINVAL;
-	if (rear_link && !of_property_read_bool(of_chosen, "samsung,g955n-rear-link-probe"))
+	if (rear_capture && (!rear_wait_firmware || raw10_pack12))
 		return -EINVAL;
-	ret = g955n_csis1_run(capture ? &request : NULL);
+	if ((rear_link || rear_capture) &&
+	    !of_property_read_bool(of_chosen, "samsung,g955n-rear-link-probe"))
+		return -EINVAL;
+	ret = g955n_csis1_run(capture || rear_capture ? &request : NULL);
 	/*
 	 * The rear initramfs uses BusyBox insmod, which may retry a failed
 	 * insertion. Keep the stopped observer loaded until recovery so
 	 * that a second insertion cannot reset an active camera link.
 	 */
-	if (rear_link) {
+	if ((rear_link || rear_capture) && !capture_unsafe) {
 		if (ret)
 			pr_warn(KBUILD_MODNAME ": rear receiver check ended with %d\n", ret);
 		return 0;

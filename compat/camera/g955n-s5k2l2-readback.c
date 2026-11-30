@@ -529,6 +529,7 @@ static int g955n_c3_check(struct device *sensor, struct i2c_client *companion)
 	struct device_node *node;
 	struct spi_device *spi;
 	struct device *dev;
+	unsigned int attempt;
 	u16 id;
 	int ret;
 
@@ -543,11 +544,15 @@ static int g955n_c3_check(struct device *sensor, struct i2c_client *companion)
 		return -ENODEV;
 
 	spi = to_spi_device(dev);
-	ret = g955n_c3_spi_read(spi, 0x0000, &id);
-	if (!ret) {
-		dev_info(sensor, "rear companion SPI1 ID=%04x\n", id);
-		if (id != 0x73c3)
+	for (attempt = 0; attempt < 4; attempt++) {
+		ret = g955n_c3_spi_read(spi, 0x0000, &id);
+		if (!ret) {
+			dev_info(sensor, "rear companion SPI1 ID=%04x\n", id);
+			if (id == 0x73c3)
+				break;
 			ret = -ENODEV;
+		}
+		usleep_range(1000, 1500);
 	}
 #ifdef G955N_C3_SRAM
 	if (!ret && companion_fw_check) {
