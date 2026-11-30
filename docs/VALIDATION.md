@@ -1,5 +1,20 @@
 # Hardware validation
 
+### 2026-12-01 — USB host trial and DisplayPort mailbox checks
+
+TWRP showed on the handset after the recovery reboot. The Mac did not
+enumerate the phone in its USB device tree or ADB list, including after
+the direct cable was reconnected. The BOOT deployment requires verified
+root recovery access and did not write any partition. USB 2.0 keyboard
+and mouse input and RTL8153 link/traffic remain unverified on the new
+kernel.
+
+The S2MM005 DP mailbox module compiled for the exact ARM64 kernel
+configuration with `W=1`. A host-side check exercised the Status ACK
+parser with a valid VDM, six invalid headers and an I2C error. The
+firmware mailbox reads, pin assignment, live HPD and an HDMI display
+mode still need handset evidence.
+
 ## 2026-12-01 — powered USB-C dock
 
 - After replacing the S2MM005 status module and rebooting the retained

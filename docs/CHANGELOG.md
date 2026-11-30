@@ -1,5 +1,11 @@
 # Port change log
 
+## 2026-12-01 — DisplayPort firmware diagnostics
+
+- Expose cached DisplayPort Status and Attention VDMs through the
+  S2MM005 status driver. This gives the native USB-C display bring-up
+  a read-only way to inspect firmware responses and their HPD bits.
+
 ## 2026-12-01 — powered USB-C dock
 
 - Let S2MM005 select the DWC3 host role during a dry `SNK_Ready` DFP

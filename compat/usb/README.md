@@ -51,3 +51,25 @@ after the Exynos PHY bring-up patches. DWC3 sets the USB2 D+/D− pulldowns
 through the generic PHY host-mode callback. On a return to device mode
 the PHY restores the boot-time device settings. The kernel fragment also
 enables host-side HID, mass storage and USB Ethernet modules.
+
+## DisplayPort Alt Mode bring-up
+
+With the display dock connected, read the cached firmware DP Status
+response and Attention message through the status driver's diagnostic
+attribute:
+
+```sh
+cat /sys/bus/i2c/drivers/g955n-s2mm005-status/*-0033/dp_vdm_status
+```
+
+The validity flags identify messages with the expected VDM header. The
+mailboxes can retain replies from earlier attachments. Compare successive
+reads during a known plug/unplug sequence. The attribute performs no
+firmware commands and does not drive the live HPD state.
+
+On SM-G955N, the Samsung tree ties the S2MM005 DisplayPort notification
+to the controller at `0x11090000` and its PHY isolation control at PMU
+offset `0x072c`. A native display path needs Type-C pin assignment and
+HPD handling, the Exynos8895 PHY and AUX/link training, and a DRM output
+backed by the external DECON route. The existing internal-panel connector
+does not provide that route.

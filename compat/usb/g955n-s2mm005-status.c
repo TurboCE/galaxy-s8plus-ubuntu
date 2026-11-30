@@ -7,12 +7,16 @@
 #include <linux/property.h>
 #include <linux/regulator/consumer.h>
 #include <linux/unaligned.h>
+#include <linux/usb/pd_vdo.h>
 #include <linux/usb/role.h>
 #include <linux/usb/typec.h>
+#include <linux/usb/typec_dp.h>
 #include <linux/workqueue.h>
 
 #define S2MM005_FUNC_STATE	0x0020
 #define S2MM005_LP_STATE	0x0060
+#define S2MM005_RX_DP_ATTENTION	0x05c0
+#define S2MM005_RX_DP_STATUS	0x0600
 #define S2MM005_PD_STATE	GENMASK(7, 0)
 #define S2MM005_PD_SINK_READY	21
 #define S2MM005_ATTACH_DONE	BIT(24)
@@ -23,23 +27,30 @@
 #define S2MM005_WATER_DET	BIT(3)
 #define S2MM005_RUN_DRY		BIT(5)
 
-static int s2mm005_read_state(struct i2c_client *client, u16 reg, u32 *value)
+static int s2mm005_read(struct i2c_client *client, u16 reg, void *data, u16 len)
 {
-	u8 address[2], data[sizeof(*value)];
+	u8 address[2];
 	struct i2c_msg messages[] = {
 		{ .addr = client->addr, .len = sizeof(address), .buf = address },
-		{ .addr = client->addr, .flags = I2C_M_RD, .len = sizeof(data), .buf = data },
+		{ .addr = client->addr, .flags = I2C_M_RD, .len = len, .buf = data },
 	};
 	int ret;
 
-	/* The register address is big-endian and the firmware word is little-endian. */
+	/* The register address is big-endian. */
 	put_unaligned_be16(reg, address);
 	ret = i2c_transfer(client->adapter, messages, ARRAY_SIZE(messages));
-	if (ret != ARRAY_SIZE(messages))
-		return ret < 0 ? ret : -EIO;
+	return ret == ARRAY_SIZE(messages) ? 0 : (ret < 0 ? ret : -EIO);
+}
 
-	*value = get_unaligned_le32(data);
-	return 0;
+static int s2mm005_read_state(struct i2c_client *client, u16 reg, u32 *value)
+{
+	__le32 data;
+	int ret;
+
+	ret = s2mm005_read(client, reg, &data, sizeof(data));
+	if (!ret)
+		*value = le32_to_cpu(data);
+	return ret;
 }
 
 static ssize_t port_status_show(struct device *dev, struct device_attribute *attr, char *buf)
@@ -65,8 +76,62 @@ static ssize_t port_status_show(struct device *dev, struct device_attribute *att
 }
 static DEVICE_ATTR_RO(port_status);
 
+static int s2mm005_read_dp_status(struct i2c_client *client, u16 reg,
+				 unsigned int command, unsigned int type, u32 *status)
+{
+	/* The firmware mailboxes start with a 32-bit PD header. */
+	__le32 data[3];
+	u32 vdm;
+	int ret;
+
+	ret = s2mm005_read(client, reg, data, sizeof(data));
+	if (ret)
+		return ret;
+
+	vdm = le32_to_cpu(data[1]);
+	if (!PD_VDO_SVDM(vdm) || PD_VDO_VID(vdm) != USB_TYPEC_DP_SID ||
+	    PD_VDO_CMD(vdm) != command || PD_VDO_CMDT(vdm) != type ||
+	    !PD_VDO_OPOS(vdm))
+		return -ENODATA;
+
+	*status = le32_to_cpu(data[2]);
+	return 0;
+}
+
+static ssize_t dp_vdm_status_show(struct device *dev,
+				  struct device_attribute *attr, char *buf)
+{
+	struct i2c_client *client = to_i2c_client(dev);
+	u32 state, reply = 0, attention = 0;
+	int ret, reply_ret, attention_ret;
+
+	ret = s2mm005_read_state(client, S2MM005_FUNC_STATE, &state);
+	if (ret)
+		return ret;
+	if (!(state & S2MM005_ATTACH_DONE) || !(state & S2MM005_IS_DFP))
+		return -ENODATA;
+
+	/* These mailboxes can retain old messages and do not report live HPD. */
+	reply_ret = s2mm005_read_dp_status(client, S2MM005_RX_DP_STATUS,
+					   DP_CMD_STATUS_UPDATE, CMDT_RSP_ACK, &reply);
+	if (reply_ret && reply_ret != -ENODATA)
+		return reply_ret;
+	attention_ret = s2mm005_read_dp_status(client, S2MM005_RX_DP_ATTENTION,
+					       CMD_ATTENTION, CMDT_INIT, &attention);
+	if (attention_ret && attention_ret != -ENODATA)
+		return attention_ret;
+
+	return sysfs_emit(buf,
+			  "status_valid=%u status_vdo=0x%08x status_hpd=%u attention_valid=%u attention_vdo=0x%08x attention_hpd=%u attention_hpd_irq=%u\n",
+			  !reply_ret, reply, !!(reply & DP_STATUS_HPD_STATE),
+			  !attention_ret, attention, !!(attention & DP_STATUS_HPD_STATE),
+			  !!(attention & DP_STATUS_IRQ_HPD));
+}
+static DEVICE_ATTR_RO(dp_vdm_status);
+
 static struct attribute *s2mm005_status_attrs[] = {
 	&dev_attr_port_status.attr,
+	&dev_attr_dp_vdm_status.attr,
 	NULL,
 };
 ATTRIBUTE_GROUPS(s2mm005_status);
