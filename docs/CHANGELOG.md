@@ -3416,3 +3416,10 @@ standard udev camera paths for the reviewed camera stack.
 - Retained the SM-G955N BOOT containing the touch FIFO fix after
   boot, RTC-woken s2idle and hardware regression checks. The rebuilt
   image includes the camera-specific HSI2C controller variant.
+
+
+## 2026-11-30 — Qualify Exynos8895 ACPM CPU frequency control
+
+- Add an opt-in ACPM firmware and CMU qualification module. On the
+  SM-G955N it attached Samsung's DVFS plug-in and verified a little
+  cluster transition from 1053 MHz to 949 MHz and back.

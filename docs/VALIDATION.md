@@ -9327,3 +9327,40 @@ C2 path prepares the per-CPU PMU state before entering firmware
 and separately checks cluster and system idle prerequisites.
 The s2idle result qualifies wake and device recovery. Deep CPU
 power gating and frequency scaling still need qualification.
+
+
+## 2026-11-30 — ACPM firmware and verified CPU frequency transition
+
+The live 6.18 BOOT showed Samsung boot plug-in 2 attached and DVFS
+plug-in 3 detached. Both descriptors name the same 23,552-byte SRAM
+slot. The original SM-G955N kernel records detaching plug-in 2 and
+attaching plug-in 3. The locally retained Samsung firmware matched
+the size and reviewed SHA-256. The read-only test checked the
+framework channel layout and the firmware before any plug-in change.
+
+The ARM64 trial module built with W=1. Using polling channel 4 it
+detached plug-in 2, copied the checked firmware, and attached
+plug-in 3. Both acknowledgement sequences and attachment flags
+matched. The firmware table contained 18 big-cluster entries
+(741–2808 MHz) and 12 little-cluster entries (455–2002 MHz).
+A live read verified that only the intended plug-in attachment flags
+changed. The separate level-setting transport is polling channel 0
+from the stock clock-controller node. Stock channel 5 is the
+memory-frequency notification path.
+
+The FREQ_GET response did not supply a valid rate. Reading the
+stable local PLL, mux and divider directly measured 1066 MHz on
+the big cluster and 1053 MHz on the little cluster. The trial used
+the stock FREQ_REQ on channel 0 to request 949 MHz on the little
+cluster. CMU readback measured 949 MHz and verified the restoration
+to 1053 MHz. Both entries use the same Samsung minimum MIF
+constraint. This was an explicit two-point trial.
+
+With the ACPM plug-in attached, the handset retained PMIC readback,
+Wi-Fi, Wayland Panfrost, front and rear PipeWire camera streams and
+simultaneous silent audio playback and microphone capture. A timed
+normal reboot returned to the same full BOOT hash. No vendor
+firmware or trial kernel module was installed persistently. The
+retained configuration still has CPUFreq disabled. Full CPUFreq
+policies and governor operation, thermal cooling and deeper CPU
+idle remain open.

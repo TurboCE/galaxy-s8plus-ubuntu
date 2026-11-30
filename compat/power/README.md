@@ -44,3 +44,34 @@ boots with this layout, inspect the previous console in
 The console may survive a reset even when the stopped kernel could
 not write a crash record. Its small size retains the tail of console
 output. The recovery boot trace still uses the original pmsg area.
+
+## Exynos8895 CPU DVFS trial
+
+The out-of-tree `g955n-acpm-dvfs-init.ko` is an explicit one-shot
+qualification tool for the SM-G955N. Build it using the running
+kernel's prepared ARM64 build directory.
+
+```sh
+make -C "$KDIR" M="$PWD/compat/power" ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- modules
+```
+
+The trial verifies the exact 23,552-byte Samsung
+`exynos8895_acpm_dvfs.fw` from the matching kernel source. Supply
+that file through the normal firmware search path. The firmware is
+external to this repository and the trial. SHA-256 and the APM SRAM
+layout are checked before activation.
+
+Run the module without options for a read-only preflight. The
+`activate=1` option replaces the boot plug-in using the Samsung
+framework channel and reads the two CPU operating-point tables and
+CMU clock registers. The separate `test_cpu_step=1` option requires
+activation and an initial little-cluster rate of 1053 MHz. It
+requests the validated 949 MHz entry, independently measures the
+clock, and restores 1053 MHz. Samsung assigns both points the same
+676 MHz minimum MIF constraint.
+
+A successful run logs its result and returns `ECANCELED` so a kernel
+built without module unloading does not retain an inert module.
+Reboot after the trial to restore the original boot plug-in. CPUFreq
+policy registration, automatic frequency selection, thermal cooling
+and deep idle still need their own integration and qualification.
