@@ -21,6 +21,12 @@ those three valid responses, a missing data object, a NAK, a zero
 object position on a Status response and an I2C transfer failure. The
 snapshots do not change Type-C pin assignment.
 
+DWC3 source review found that system resume can reinitialize the
+USB2 PHY without reapplying the host role. Patch 0017 restores the PHY
+core's stored role during initialization. The ARM64 rebuild and the
+BOOT/CAM0 image checks passed. The image remains pending flash and
+physical resume verification.
+
 ## 2026-12-01 — powered USB-C dock
 
 - After replacing the S2MM005 status module and rebooting the retained

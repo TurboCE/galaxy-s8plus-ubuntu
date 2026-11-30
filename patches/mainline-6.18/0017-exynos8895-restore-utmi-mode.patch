@@ -1,0 +1,32 @@
+diff --git a/drivers/phy/samsung/phy-exynos8895-usb2.c b/drivers/phy/samsung/phy-exynos8895-usb2.c
+--- a/drivers/phy/samsung/phy-exynos8895-usb2.c
++++ b/drivers/phy/samsung/phy-exynos8895-usb2.c
+@@ -24,4 +24,5 @@
+ #define UTMI_PULLDOWN		(BIT(3) | BIT(2))
+ #define UTMI_DEVICE		(UTMI_VBUS_OVERRIDE | UTMI_OTG_DISABLE)
++#define UTMI_HOST		(UTMI_OTG_DISABLE | UTMI_PULLDOWN)
+ #define UTMI_HOST_SLEEP		(BIT(4) | UTMI_PULLDOWN | BIT(1) | BIT(0))
+ #define HS_PHYPIPE		0x0c
+@@ -88,4 +89,5 @@
+ 	struct exynos8895_usb2 *usb = phy_get_drvdata(phy);
+ 	unsigned int bank_offset;
++	u32 utmi = UTMI_DEVICE;
+ 	int orientation, ret;
+ 
+@@ -151,5 +153,8 @@
+ 	/* This board leaves the PHY VBUS input pad unused. */
+ 	hs_update(usb->regs, HS_LINKSYSTEM, LINK_VBUS_VALID, LINK_VBUS_VALID);
+-	hs_update(usb->regs, HS_PHYUTMI, UTMI_DEVICE | UTMI_HOST_SLEEP, UTMI_DEVICE);
++	/* DWC3 can reinitialize the PHY after suspend without setting its mode. */
++	if (phy_get_mode(phy) == PHY_MODE_USB_HOST)
++		utmi = UTMI_HOST;
++	hs_update(usb->regs, HS_PHYUTMI, UTMI_DEVICE | UTMI_HOST_SLEEP, utmi);
+ 	hs_update(usb->regs, HS_LINKPORT, LINKPORT_OVERCURRENT | LINKPORT_DISABLE_SS,
+ 		  LINKPORT_OVERCURRENT);
+@@ -187,5 +192,5 @@
+ 	case PHY_MODE_USB_HOST:
+ 		/* The Type-C controller owns VBUS; only switch UTMI signalling. */
+-		value = UTMI_OTG_DISABLE | UTMI_PULLDOWN;
++		value = UTMI_HOST;
+ 		break;
+ 	case PHY_MODE_USB_DEVICE:
