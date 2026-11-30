@@ -8947,3 +8947,35 @@ which links libbauthtzcommon and then libMcClient. Linux
 leaves the sensor SPI host disabled. The current libfprint
 support list has no NAMSAN SPI entry. No authentication,
 enrollment or biometric data access was attempted.
+
+## 2026-11-30 — GNSS receiver failure and recovery on installed 6.18
+
+Two short socket requests returned no NMEA. In a longer
+failing session, the vendor engine held both hub FIFO ends
+and the control FIFO before the HAL started. The engine
+closed them about 29 seconds into the request and the
+HAL stop returned -1. The location hub logged no GNSS
+turn-on event for those requests. The startup pipe creation
+delay alone does not account for the observed failure.
+Restarting only the shared location hub restored NMEA on
+the same boot and did not change the assistance cache.
+
+Added a temporary failure exit for unexpected receiver engine
+stops. systemd passes the originating status to a separate
+recovery unit instance for each failed socket connection.
+The shared five-minute cooldown keeps closely spaced failures
+from repeatedly resetting the sensor hub.
+
+Terminated only the vendor engine in a controlled GeoClue
+socket test. The updated service reported status 75, systemd
+started the recovery handler, and the hub PID changed. A
+subsequent request received its first sentence after 28.75
+seconds, read 344 checksum-valid NMEA records and stopped
+with HAL result zero. The live cooldown check left the hub
+and capture session running. IIO accelerometer, illuminance
+and proximity values remained readable. Wi-Fi, GDM and
+Bluetooth were active and the bottom speaker remained the
+default audio route. No error-priority kernel entry was
+recorded during the recovery check. Satellite positioning and
+the underlying cause of all vendor-engine timeouts are still
+unverified.

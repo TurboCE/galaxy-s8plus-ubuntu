@@ -103,8 +103,8 @@ def install_gnss(root, client, *, mainline=False):
     units = [socket + '.socket', socket + '@.service', 'g955n-gnss-assist.service']
     helpers = ['serve.py', 'assistance.py', 'lto.py', 'run-probe.py']
     if mainline:
-        helpers.append('serve-mainline.py')
-        units.append('g955n-gnss-lto-mainline.service')
+        helpers.extend(('serve-mainline.py', 'recover-mainline.py'))
+        units.extend(('g955n-gnss-lto-mainline.service', 'g955n-gnss-recover-mainline@.service'))
     else:
         units.extend(('g955n-gnss-bsp.service', 'g955n-gnss-lto.service'))
     library = Path('usr/local/lib/g955n-gnss')

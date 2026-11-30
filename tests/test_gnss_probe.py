@@ -62,13 +62,15 @@ class LtoCache(unittest.TestCase):
 
 
 class HubReadiness(unittest.TestCase):
-    def test_cold_start_waits_for_the_shared_fifo(self):
+    def setUp(self):
         lto = mock.Mock()
         with mock.patch.dict('sys.modules', {'lto': lto, 'run_probe': module}):
             serve_spec = importlib.util.spec_from_file_location('gnss_serve', probe.with_name('serve.py'))
-            serve = importlib.util.module_from_spec(serve_spec)
-            serve_spec.loader.exec_module(serve)
+            self.serve = importlib.util.module_from_spec(serve_spec)
+            serve_spec.loader.exec_module(self.serve)
 
+    def test_cold_start_waits_for_the_shared_fifo(self):
+        serve = self.serve
         with TemporaryDirectory() as temporary:
             state = mock.MagicMock(spec=Path)
             state.is_symlink.return_value = False
@@ -85,6 +87,37 @@ class HubReadiness(unittest.TestCase):
             fifo.touch()
             with self.assertRaisesRegex(SystemExit, 'Unexpected type'):
                 serve.wait_for_hub(state)
+
+    def test_unexpected_engine_exit_is_a_failing_relay(self):
+        peer, stream = mock.Mock(), mock.Mock()
+        engine = mock.Mock()
+        engine.poll.return_value = 1
+        with mock.patch.object(self.serve.select, 'select', return_value=([], [], [])):
+            with self.assertRaisesRegex(self.serve.EngineExited, 'engine exited.*status 1'):
+                self.serve.relay(peer, stream, engine, mock.Mock())
+
+    def test_normal_client_disconnect_takes_precedence_over_child_exit(self):
+        peer, stream, engine = mock.Mock(), mock.Mock(), mock.Mock()
+        with mock.patch.object(self.serve.select, 'select', return_value=([peer], [], [])):
+            self.serve.relay(peer, stream, engine, mock.Mock())
+        engine.poll.assert_not_called()
+
+
+class HubRecovery(unittest.TestCase):
+    def test_recovery_restarts_once_per_cooldown(self):
+        with mock.patch.dict('sys.modules', {'run_probe': module}):
+            recover_spec = importlib.util.spec_from_file_location(
+                'gnss_recover', probe.with_name('recover-mainline.py'))
+            recovery = importlib.util.module_from_spec(recover_spec)
+            recover_spec.loader.exec_module(recovery)
+        with TemporaryDirectory() as directory, mock.patch.object(recovery.subprocess, 'run') as run:
+            stamp = Path(directory) / 'last-attempt'
+            recovery.recover(stamp, 100)
+            recovery.recover(stamp, 101)
+            run.assert_called_once_with(['systemctl', '--no-block', 'try-restart', recovery.HUB],
+                                        check=True, timeout=5)
+            recovery.recover(stamp, 100 + recovery.COOLDOWN)
+            self.assertEqual(run.call_count, 2)
 
 
 if __name__ == '__main__':

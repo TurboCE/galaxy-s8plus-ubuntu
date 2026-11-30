@@ -5,6 +5,7 @@ ConditionKernelCommandLine=g955n.bcm4773=1
 BindsTo=g955n-location-hub-mainline.service
 Wants=g955n-gnss-assist.service g955n-gnss-lto-mainline.service
 After=g955n-location-hub-mainline.service g955n-gnss-assist.service g955n-gnss-lto-mainline.service
+OnFailure=g955n-gnss-recover-mainline@%n.service
 
 [Service]
 ExecStart=/usr/bin/python3 /usr/local/lib/g955n-gnss/serve-mainline.py

@@ -8,10 +8,15 @@ import signal
 import socket
 import stat
 import subprocess
+import sys
 import time
 
 from lto import read_cache
 from run_probe import ENGINE, MODEL, STOCK_CONFIG, check_vendor, make_config
+
+
+class EngineExited(RuntimeError):
+    pass
 
 
 def stop(proc):
@@ -26,15 +31,23 @@ def stop(proc):
 
 def relay(peer, stream, engine, client):
     pending = bytearray()
-    while engine.poll() is None and client.poll() is None:
+    while True:
         readable, writable, _ = select.select([peer, stream], [peer] if pending else [], [], 1)
         if peer in readable:
             # The GeoClue NMEA Unix stream is receive-only.
             return
+        engine_status = engine.poll()
+        if engine_status is not None:
+            raise EngineExited(f'GNSS engine exited during acquisition (status {engine_status})')
+        client_status = client.poll()
+        if client_status is not None:
+            raise RuntimeError(f'GNSS HAL client exited during acquisition (status {client_status})')
         if stream in readable:
             data = os.read(stream.fileno(), 8192)
-            if not data or len(pending) + len(data) > 65536:
-                return
+            if not data:
+                raise RuntimeError('GNSS HAL client closed the NMEA stream')
+            if len(pending) + len(data) > 65536:
+                raise RuntimeError('GeoClue did not drain the GNSS stream')
             pending.extend(data)
         if peer in writable:
             try:
@@ -102,8 +115,11 @@ def main():
                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
             # Give the vendor process its usual time to create the shared FIFOs.
-            if select.select([peer], [], [], 2)[0] or engine.poll() is not None:
+            if select.select([peer], [], [], 2)[0]:
                 return
+            engine_status = engine.poll()
+            if engine_status is not None:
+                raise EngineExited(f'GNSS engine exited before HAL start (status {engine_status})')
             read_fd, write_fd = os.pipe2(os.O_CLOEXEC | os.O_NONBLOCK)
             with os.fdopen(read_fd, 'rb', buffering=0) as stream:
                 try:
@@ -122,4 +138,10 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    try:
+        main()
+    except EngineExited as error:
+        print(error, file=sys.stderr)
+        raise SystemExit(os.EX_TEMPFAIL) from None
+    except RuntimeError as error:
+        raise SystemExit(str(error)) from None

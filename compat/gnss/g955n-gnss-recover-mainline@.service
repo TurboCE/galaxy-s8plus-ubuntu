@@ -1,0 +1,14 @@
+[Unit]
+Description=Recover the SM-G955N location hub after a GNSS engine failure in %I
+ConditionKernelVersion=6.18.*-g955n-*
+ConditionKernelCommandLine=g955n.bcm4773=1
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /usr/local/lib/g955n-gnss/recover-mainline.py
+RuntimeDirectory=g955n-gnss-recover
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+NoNewPrivileges=yes
+UMask=0077
+TimeoutStartSec=8s

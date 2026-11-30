@@ -3339,3 +3339,9 @@ normal read permissions for unprivileged diagnostics.
 Add a board-scoped Exynos8895 MMC clock-gating proposal and
 record a matched command trace with and without the stock
 identification setting.
+
+## 2026-11-30 — Recover GNSS when the receiver engine exits
+
+The Linux 6.18 GeoClue socket service now reports an unexpected
+vendor engine exit and requests rate-limited recovery of the
+location hub. Normal client disconnects leave the hub running.

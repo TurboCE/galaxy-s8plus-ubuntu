@@ -56,6 +56,12 @@ downloaded within 24 hours if the data, source and integrity
 checks still pass. The GNSS relay remains network isolated and
 can start if a refresh fails.
 
+If the vendor GNSS engine exits while a GeoClue client is still
+connected, the 6.18 service reports a temporary failure and requests
+a location hub restart. The recovery handler permits one restart
+per five minutes across all sessions. Closing a GeoClue connection
+normally leaves the hub running.
+
 For deployment, install the reviewed client as
 `/usr/local/lib/g955n-gnss/hal-probe` and its Python support files alongside
 it. Install `run-probe.py` there as `run_probe.py` for the service import.
