@@ -3517,3 +3517,11 @@ standard udev camera paths for the reviewed camera stack.
 - Booted the FTS8CD56 event decoding change on the SM-G955N and
   retained it after the RTC resume and desktop regression checks.
   The raw controller error still occurs and is recorded separately.
+
+
+
+## 2026-11-30 — fix FTS8CD56 runtime sleep command errors
+
+- Stop sending the generic STMFTS sleep and wake opcodes from the
+  FTS8CD56 runtime-PM callbacks. Verified the controller error was absent
+  during boot, RTC suspend/resume and three input open/close cycles.

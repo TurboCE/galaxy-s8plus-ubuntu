@@ -300,7 +300,28 @@ diff --git a/drivers/input/touchscreen/stmfts.c b/drivers/input/touchscreen/stmf
  	mutex_init(&sdata->mutex);
  	init_completion(&sdata->cmd_done);
  
-@@ -781,8 +885,11 @@
+@@ -740,6 +844,10 @@
+ 	struct stmfts_data *sdata = dev_get_drvdata(dev);
+ 	int ret;
+ 
++	/* The FTS8CD56 uses sensing commands in input open and close. */
++	if (sdata->fts8cd56)
++		return 0;
++
+ 	ret = i2c_smbus_write_byte(sdata->client, STMFTS_SLEEP_IN);
+ 	if (ret)
+ 		dev_warn(dev, "failed to suspend device: %d\n", ret);
+@@ -752,6 +860,9 @@
+ 	struct stmfts_data *sdata = dev_get_drvdata(dev);
+ 	int ret;
+ 
++	if (sdata->fts8cd56)
++		return 0;
++
+ 	ret = i2c_smbus_write_byte(sdata->client, STMFTS_SLEEP_OUT);
+ 	if (ret)
+ 		dev_err(dev, "failed to resume device: %d\n", ret);
+@@ -781,8 +892,11 @@
  };
  
  #ifdef CONFIG_OF

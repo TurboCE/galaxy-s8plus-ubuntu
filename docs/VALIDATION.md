@@ -9705,3 +9705,41 @@ The checkpoint initially flagged one Broadcom flow-ring deletion
 timeout before the suspend entry. Wi-Fi associated again and fetched
 the InRelease after resume. Wi-Fi recovery on this run does not
 qualify disappearance of the flow-ring timeout.
+
+
+### FTS8CD56 runtime sleep opcode comparison
+
+A temporary command trace on the unchanged driver recorded seven
+successful I2C submissions of 0x90 or 0x91 and seven controller
+errors during startup. Both directions produced the same record
+0f ba d0 00 c0 de 00 00. The board's Samsung driver defines these
+opcodes but does not submit them from its FTS8CD56 power sequence.
+The trace also captured a separate, successful controller reset
+and ID read at RTC wake.
+
+The comparison kernel changes only the FTS8CD56 runtime callbacks.
+Input open and close still use sensing commands. System suspend
+and resume still use controller interrupt gating and rail/reset
+sequencing. An extracted C callback test verified that the FTS8CD56
+sends neither generic runtime opcode and that the generic variant
+still sends both and propagates I2C errors.
+
+Rebuilt ARM64 with the same kernel configuration and module ABI,
+preserved the embedded device tree and initramfs, and applied the
+new BOOT through verified automatic TWRP. Verified the published
+proposal produces the exact trial driver source. The controller
+reported no errors during Ubuntu startup or after 21.67 seconds of
+RTC-woken s2idle. An ordinary evdev open and close transitioned
+runtime PM from suspended to active and back three times without
+producing the former error. No touch coordinates were collected.
+
+After wake, Wi-Fi was associated, the DSI connector was connected,
+NFC passed an ordinary-user discovery cycle and both cameras
+delivered twelve YUY2 frames via the ordinary PipeWire session.
+PipeWire and WirePlumber remained active, and PCM 0 was still
+the default bottom speaker. The automatic return timer was removed
+and the full retained BOOT was backed up and hash-verified. Physical
+touch delivery to the login screen and to an existing consumer
+across suspend remain unverified. The diagnostic build also showed
+no SENSEON command during its same-boot hardware reset, so that
+case should be checked with the input device already open before sleep.
