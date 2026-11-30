@@ -12,6 +12,7 @@
 #include <linux/io.h>
 #include <linux/iopoll.h>
 #include <linux/module.h>
+#include <linux/mutex.h>
 #include <linux/of_address.h>
 #include <linux/of_platform.h>
 #include <linux/platform_device.h>
@@ -20,6 +21,9 @@
 #define APM_SRAM_BYTES		0xb400
 #define APM_FRAMEWORK_CHANNEL	4
 #define APM_DVFS_CHANNEL	0
+#define APM_CPU_BIG		2
+#define APM_BIG_START_KHZ	1066000
+#define APM_BIG_LOWER_KHZ	962000
 #define APM_CPU_LITTLE		3
 #define APM_TEST_START_KHZ	1053000
 #define APM_TEST_LOWER_KHZ	949000
@@ -51,6 +55,13 @@
 #define CPU_CLOCK_BUSY		BIT(16)
 #define CPU_CLOCK_DIV		GENMASK(11, 0)
 
+/* The four MIF CMUs use the same PLL and DDRPHY2X mux register layout. */
+#define MIF_CMU_BASE		0x16000000
+#define MIF_CMU_STRIDE		0x100000
+#define MIF_PLL_CON		0x100
+#define MIF_DDRPHY_MUX		0x1000
+#define MIF_BOOT_RATE_KHZ	1794000
+
 static bool activate;
 module_param(activate, bool, 0400);
 MODULE_PARM_DESC(activate, "Replace the Samsung boot plugin with the checked DVFS firmware");
@@ -61,7 +72,11 @@ MODULE_PARM_DESC(test_cpu_step, "Test and restore one stock little-cluster step"
 
 static bool register_cpufreq;
 module_param(register_cpufreq, bool, 0400);
-MODULE_PARM_DESC(register_cpufreq, "Register the verified little-cluster CPUFreq trial policy");
+MODULE_PARM_DESC(register_cpufreq, "Register the CPUFreq trial policy");
+
+static bool include_big_cluster;
+module_param(include_big_cluster, bool, 0400);
+MODULE_PARM_DESC(include_big_cluster, "Also register the guarded big-cluster CPUFreq trial policy");
 
 struct acpm_queue {
 	u32 id;
@@ -185,8 +200,8 @@ static int apm_set_plugin(void __iomem *mailbox, const struct acpm_queue *q,
  */
 static int apm_read_cpu_clock(unsigned int domain, u32 *clock)
 {
-	phys_addr_t base = domain == 2 ? CPUCL0_CMU_BASE : CPUCL1_CMU_BASE;
-	u32 offset = domain == 2 ? CPUCL0_CMU_CPU_DIV : CPUCL1_CMU_CPU_DIV;
+	phys_addr_t base = domain == APM_CPU_BIG ? CPUCL0_CMU_BASE : CPUCL1_CMU_BASE;
+	u32 offset = domain == APM_CPU_BIG ? CPUCL0_CMU_CPU_DIV : CPUCL1_CMU_CPU_DIV;
 	void __iomem *cmu;
 	u32 pll, mux, div, p, rate;
 	int ret = -EAGAIN;
@@ -222,6 +237,40 @@ out:
 	return ret;
 }
 
+#ifdef CONFIG_CPU_FREQ
+static int apm_check_mif_boot_rate(void)
+{
+	unsigned int channel;
+
+	for (channel = 0; channel < 4; channel++) {
+		void __iomem *cmu;
+		u32 mux, pll, p, rate = 0;
+
+		cmu = ioremap(MIF_CMU_BASE + channel * MIF_CMU_STRIDE,
+			      MIF_DDRPHY_MUX + sizeof(u32));
+		if (!cmu)
+			return -ENOMEM;
+
+		mux = readl(cmu + MIF_DDRPHY_MUX);
+		pll = readl(cmu + MIF_PLL_CON);
+		p = FIELD_GET(CPU_PLL_P, pll);
+		if (!(mux & (CPU_CLOCK_BUSY | BIT(0))) && p &&
+		    (pll & CPU_PLL_RUNNING) == CPU_PLL_RUNNING &&
+		    mux == readl(cmu + MIF_DDRPHY_MUX) &&
+		    pll == readl(cmu + MIF_PLL_CON))
+			rate = DIV_ROUND_CLOSEST_ULL(26000ULL * FIELD_GET(CPU_PLL_M, pll),
+						    2 * (p << FIELD_GET(CPU_PLL_S, pll)));
+		iounmap(cmu);
+
+		/* The retained 1794 MHz MIF timing covers both big CPU points. */
+		if (rate != MIF_BOOT_RATE_KHZ)
+			return -EAGAIN;
+	}
+	return 0;
+}
+
+#endif
+
 static int apm_check_firmware(const struct firmware *fw)
 {
 	static const u8 expected[SHA256_DIGEST_SIZE] = {
@@ -247,6 +296,8 @@ static int apm_inspect_cpu_table(void __iomem *map, unsigned int domain,
 	u8 levels = readb(header + 1);
 	u16 offset = readw(header + APM_FVMAP_RATE_OFFSET);
 	u32 min = U32_MAX, max = 0, rate, volts;
+	u32 upper = domain == APM_CPU_BIG ? APM_BIG_START_KHZ : APM_TEST_START_KHZ;
+	u32 lower = domain == APM_CPU_BIG ? APM_BIG_LOWER_KHZ : APM_TEST_LOWER_KHZ;
 	unsigned int i;
 
 	if (readb(header) != domain || !levels || levels > 64 ||
@@ -261,9 +312,9 @@ static int apm_inspect_cpu_table(void __iomem *map, unsigned int domain,
 			return -ERANGE;
 		min = min_t(u32, min, rate);
 		max = max_t(u32, max, rate);
-		if (test_levels && rate == APM_TEST_START_KHZ)
+		if (test_levels && rate == upper)
 			*test_levels |= BIT(0);
-		if (test_levels && rate == APM_TEST_LOWER_KHZ)
+		if (test_levels && rate == lower)
 			*test_levels |= BIT(1);
 	}
 
@@ -272,11 +323,11 @@ static int apm_inspect_cpu_table(void __iomem *map, unsigned int domain,
 	return 0;
 }
 
-static int apm_request_little_rate(void __iomem *mailbox, const struct acpm_queue *queue,
-				   u32 target, u32 seq, bool verbose)
+static int apm_request_cpu_rate(void __iomem *mailbox, const struct acpm_queue *queue,
+				unsigned int domain, u32 target, u32 seq, bool verbose)
 {
 	/* Samsung ACPM FREQ_REQ is word 2 = 0, with a rate in kHz in word 1. */
-	u32 request[4] = { APM_CPU_LITTLE, target };
+	u32 request[4] = { domain, target };
 	u32 measured;
 	unsigned int attempt;
 	int ret;
@@ -286,11 +337,11 @@ static int apm_request_little_rate(void __iomem *mailbox, const struct acpm_queu
 		return ret;
 
 	for (attempt = 0; attempt < 10; attempt++) {
-		ret = apm_read_cpu_clock(APM_CPU_LITTLE, &measured);
+		ret = apm_read_cpu_clock(domain, &measured);
 		if (!ret && measured == target) {
 			if (verbose)
-				pr_info("g955n-acpm-dvfs: little cluster verified at %u kHz\n",
-					target);
+				pr_info("g955n-acpm-dvfs: domain %u verified at %u kHz\n",
+					domain, target);
 			return 0;
 		}
 		usleep_range(1000, 1500);
@@ -313,8 +364,10 @@ static int apm_test_little_step(void __iomem *sram, void __iomem *mailbox,
 	if (ret)
 		return ret;
 
-	ret = apm_request_little_rate(mailbox, &queue, APM_TEST_LOWER_KHZ, 3, true);
-	restore = apm_request_little_rate(mailbox, &queue, APM_TEST_START_KHZ, 4, true);
+	ret = apm_request_cpu_rate(mailbox, &queue, APM_CPU_LITTLE,
+				   APM_TEST_LOWER_KHZ, 3, true);
+	restore = apm_request_cpu_rate(mailbox, &queue, APM_CPU_LITTLE,
+				       APM_TEST_START_KHZ, 4, true);
 	return restore ?: ret;
 }
 
@@ -325,68 +378,101 @@ static struct cpufreq_frequency_table little_freqs[] = {
 	{ .frequency = CPUFREQ_TABLE_END },
 };
 
+static struct cpufreq_frequency_table big_freqs[] = {
+	{ .frequency = APM_BIG_LOWER_KHZ },
+	{ .frequency = APM_BIG_START_KHZ },
+	{ .frequency = CPUFREQ_TABLE_END },
+};
+
+static DEFINE_MUTEX(apm_freq_lock);
 static struct {
 	void __iomem *sram;
 	void __iomem *mailbox;
-	struct acpm_queue little_queue;
+	struct acpm_queue freq_queue;
 	u32 seq;
 } apm_cpufreq;
+
+static unsigned int g955n_cpu_domain(unsigned int cpu)
+{
+	return cpu < 4 ? APM_CPU_LITTLE : APM_CPU_BIG;
+}
 
 static unsigned int g955n_cpufreq_get(unsigned int cpu)
 {
 	u32 rate;
 
-	if (cpu >= 4 || apm_read_cpu_clock(APM_CPU_LITTLE, &rate))
+	if (cpu >= (include_big_cluster ? 8 : 4) ||
+	    apm_read_cpu_clock(g955n_cpu_domain(cpu), &rate))
 		return 0;
 	return rate;
 }
 
 static int g955n_cpufreq_init(struct cpufreq_policy *policy)
 {
-	unsigned int cpu, rate = g955n_cpufreq_get(policy->cpu);
+	struct cpufreq_frequency_table *table;
+	unsigned int first, cpu, rate = g955n_cpufreq_get(policy->cpu);
 
-	if (rate != APM_TEST_START_KHZ && rate != APM_TEST_LOWER_KHZ)
+	if (!rate)
+		return -ENODEV;
+
+	first = g955n_cpu_domain(policy->cpu) == APM_CPU_BIG ? 4 : 0;
+	table = first ? big_freqs : little_freqs;
+	if (rate != table[0].frequency && rate != table[1].frequency)
 		return -ENODEV;
 
 	cpumask_clear(policy->cpus);
-	for (cpu = 0; cpu < 4; cpu++)
+	for (cpu = first; cpu < first + 4; cpu++)
 		if (cpu_possible(cpu))
 			cpumask_set_cpu(cpu, policy->cpus);
 
 	policy->shared_type = CPUFREQ_SHARED_TYPE_ALL;
 	policy->cur = rate;
-	policy->freq_table = little_freqs;
+	policy->freq_table = table;
 	policy->cpuinfo.transition_latency = 15 * NSEC_PER_MSEC;
-	policy->suspend_freq = APM_TEST_START_KHZ;
+	policy->suspend_freq = table[1].frequency;
 	return 0;
 }
 
 static int g955n_cpufreq_target(struct cpufreq_policy *policy, unsigned int index)
 {
-	u32 previous = g955n_cpufreq_get(policy->cpu);
-	u32 rate;
-	int ret, restore;
+	struct cpufreq_frequency_table *table = policy->freq_table;
+	unsigned int domain = g955n_cpu_domain(policy->cpu);
+	u32 previous, rate;
+	int ret = 0, restore;
 
-	if (index >= ARRAY_SIZE(little_freqs) - 1)
+	if (index >= 2)
 		return -EINVAL;
-	if (previous != APM_TEST_START_KHZ && previous != APM_TEST_LOWER_KHZ)
-		return -EAGAIN;
 
-	rate = little_freqs[index].frequency;
+	mutex_lock(&apm_freq_lock);
+	previous = g955n_cpufreq_get(policy->cpu);
+	if (previous != table[0].frequency && previous != table[1].frequency) {
+		ret = -EAGAIN;
+		goto unlock;
+	}
+
+	rate = table[index].frequency;
 	if (rate == previous)
-		return 0;
+		goto unlock;
 
-	/* Core CPUFreq serializes target requests for this shared policy. */
+	if (domain == APM_CPU_BIG) {
+		ret = apm_check_mif_boot_rate();
+		if (ret)
+			goto unlock;
+	}
+
 	apm_cpufreq.seq = apm_cpufreq.seq % FIELD_MAX(APM_SEQ) + 1;
-	ret = apm_request_little_rate(apm_cpufreq.mailbox, &apm_cpufreq.little_queue,
-				      rate, apm_cpufreq.seq, false);
+	ret = apm_request_cpu_rate(apm_cpufreq.mailbox, &apm_cpufreq.freq_queue,
+				  domain, rate, apm_cpufreq.seq, false);
 	if (ret && g955n_cpufreq_get(policy->cpu) != previous) {
 		apm_cpufreq.seq = apm_cpufreq.seq % FIELD_MAX(APM_SEQ) + 1;
-		restore = apm_request_little_rate(apm_cpufreq.mailbox, &apm_cpufreq.little_queue,
-						  previous, apm_cpufreq.seq, false);
+		restore = apm_request_cpu_rate(apm_cpufreq.mailbox, &apm_cpufreq.freq_queue,
+					      domain, previous, apm_cpufreq.seq, false);
 		if (restore)
-			pr_err("g955n-acpm-dvfs: cannot restore %u kHz: %d\n", previous, restore);
+			pr_err("g955n-acpm-dvfs: domain %u cannot restore %u kHz: %d\n",
+			       domain, previous, restore);
 	}
+unlock:
+	mutex_unlock(&apm_freq_lock);
 	return ret;
 }
 
@@ -400,15 +486,23 @@ static struct cpufreq_driver g955n_cpufreq_driver = {
 	.target_index = g955n_cpufreq_target,
 };
 
-static int apm_register_little_policy(void __iomem *sram, void __iomem *mailbox,
-				      u32 rate, unsigned int test_levels)
+static int apm_register_policies(void __iomem *sram, void __iomem *mailbox,
+				 u32 rate, unsigned int test_levels, unsigned int big_levels)
 {
 	int ret;
 
 	if (rate != APM_TEST_START_KHZ || test_levels != (BIT(0) | BIT(1)))
 		return -EINVAL;
 
-	ret = apm_prepare_queue(sram, &apm_cpufreq.little_queue,
+	if (include_big_cluster) {
+		if (big_levels != (BIT(0) | BIT(1)))
+			return -EINVAL;
+		ret = apm_check_mif_boot_rate();
+		if (ret)
+			return ret;
+	}
+
+	ret = apm_prepare_queue(sram, &apm_cpufreq.freq_queue,
 				APM_DVFS_CHANNEL, BIT(4), 7);
 	if (ret)
 		return ret;
@@ -431,7 +525,7 @@ static int apm_dvfs_init(struct device *dev, void __iomem *sram,
 	void __iomem *h = sram + APM_LAYOUT_OFFSET;
 	void __iomem *boot, *dvfs;
 	u32 table = readl(h), state, rate;
-	unsigned int test_levels = 0;
+	unsigned int test_levels = 0, big_levels = 0;
 	struct acpm_queue framework;
 	int ret;
 
@@ -476,17 +570,20 @@ static int apm_dvfs_init(struct device *dev, void __iomem *sram,
 		return dev_err_probe(dev, ret, "ACPM DVFS plugin attach failed\n");
 
 read_map:
-	ret = apm_inspect_cpu_table(sram + APM_DVFS_OFFSET + APM_DVFS_BYTES, 2, NULL);
+	ret = apm_inspect_cpu_table(sram + APM_DVFS_OFFSET + APM_DVFS_BYTES,
+				    APM_CPU_BIG, &big_levels);
 	if (!ret)
 		ret = apm_inspect_cpu_table(sram + APM_DVFS_OFFSET + APM_DVFS_BYTES,
 					    APM_CPU_LITTLE, &test_levels);
 	if (ret || !activate)
 		return ret;
 
-	ret = apm_read_cpu_clock(2, &rate);
+	ret = apm_read_cpu_clock(APM_CPU_BIG, &rate);
 	if (ret)
 		return ret;
 	pr_info("g955n-acpm-dvfs: domain 2 CMU CPU frequency %u kHz\n", rate);
+	if (include_big_cluster && rate != APM_BIG_START_KHZ)
+		return -EINVAL;
 	ret = apm_read_cpu_clock(APM_CPU_LITTLE, &rate);
 	if (ret)
 		return ret;
@@ -495,7 +592,7 @@ read_map:
 		ret = apm_test_little_step(sram, mailbox, rate, test_levels);
 #ifdef CONFIG_CPU_FREQ
 	if (register_cpufreq)
-		ret = apm_register_little_policy(sram, mailbox, rate, test_levels);
+		ret = apm_register_policies(sram, mailbox, rate, test_levels, big_levels);
 #endif
 	return ret;
 }
@@ -510,6 +607,8 @@ static int __init g955n_acpm_dvfs_probe(void)
 	int ret;
 
 	if ((test_cpu_step || register_cpufreq) && !activate)
+		return -EINVAL;
+	if (include_big_cluster && !register_cpufreq)
 		return -EINVAL;
 	if (register_cpufreq && test_cpu_step)
 		return -EINVAL;
@@ -537,6 +636,14 @@ static int __init g955n_acpm_dvfs_probe(void)
 		ret = -EINVAL;
 		goto put;
 	}
+
+#ifdef CONFIG_CPU_FREQ
+	if (include_big_cluster) {
+		ret = apm_check_mif_boot_rate();
+		if (ret)
+			goto put;
+	}
+#endif
 
 	ret = request_firmware_direct(&fw, APM_DVFS_FILE, &pdev->dev);
 	if (ret)

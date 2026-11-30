@@ -100,3 +100,11 @@ For boot-time use with this kernel, install the built module in
 `g955n_tmu_hwmon` to a file in `/etc/modules-load.d/`. Remove the
 entry before restoring a kernel built without HWMON. This driver does
 not configure trips or cooling policy.
+
+The additional `include_big_cluster=1` option registers CPUs 4–7 at
+962 or 1066 MHz alongside the little-cluster policy. The driver checks
+both points against the firmware table and checks all four DDRPHY2X
+clocks against the verified 1794 MHz MIF baseline. That rate meets both
+Samsung MIF minimum constraints. ACPM requests from both policies are
+serialized on the shared firmware channel. Both policies return to
+their respective upper trial point for suspend.

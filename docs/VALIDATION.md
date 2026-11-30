@@ -9428,3 +9428,33 @@ Panfrost render node was present. The trial recovery timer was removed.
 This validates temperature measurement. Thermal trips and cooling policy
 remain open. The resume journal still included an FTS controller event and
 a BCM4361 optional transmit-capability blob lookup returning ENOENT.
+
+### Both Exynos8895 CPU clusters through CPUFreq
+
+The SM-G955N resumed normal Ubuntu operation after a diagnostic read of an
+unlisted memory-clock register offset caused a synchronous external abort.
+The corrected survey used only offsets from Samsung's CAL register table.
+Two surveys showed the stable local DDRPHY2X PLL path on all four
+channels, each with a 3588 MHz PLL, corresponding to the 1794 MHz MIF
+rate previously reported by the Samsung kernel. The driver now reads
+only the PLL and DDRPHY2X mux and requires that baseline for big-cluster
+registration and transitions. Samsung's 1066 and 962 MHz CPU points
+require at least 845 and 676 MHz MIF, respectively.
+
+On the retained hwmon image, the module compiled with W=1 and registered
+policy0 on CPUs 0–3 and policy4 on CPUs 4–7. Both retained userspace as
+the governor. Two rounds of concurrent requests moved the little cluster
+between 949 and 1053 MHz and the big cluster between 962 and 1066 MHz.
+An independent CMU read matched each request. With both at the lower
+point before suspend, an RTC alarm woke the same boot after 20.44 seconds.
+Both were then at the upper point and accepted a further round trip.
+Wi-Fi was connected, GDM was active, all nine hwmon values were readable,
+and simultaneous silent PipeWire playback to the bottom speaker route
+and microphone capture completed.
+
+The test removed its temporary firmware file immediately after loading
+the module. Firmware caching during suspend consequently logged a
+missing-file message. The tested firmware remained active across resume
+and served both clusters. This was an explicit two-point trial for each
+cluster. Automatic frequency selection, temperature-dependent cooling
+and wider tables remain open.

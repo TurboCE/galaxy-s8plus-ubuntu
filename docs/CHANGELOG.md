@@ -3446,3 +3446,12 @@ standard udev camera paths for the reviewed camera stack.
 - Verified Ubuntu `sensors` before and after RTC-woken s2idle. Installed the
   module on the verified 6.18 image and confirmed that the module loaded
   automatically after a normal reboot.
+
+## 2026-11-30 — qualify both CPU clusters through Ubuntu CPUFreq
+
+- Added an opt-in big-cluster policy after checking all four DDRPHY2X
+  clocks against the measured 1794 MHz memory baseline. Both cluster
+  policies serialize their requests on the shared ACPM channel.
+- Verified both policies with concurrent sysfs requests and after an
+  RTC-woken suspend. GDM, Wi-Fi, temperature readings and simultaneous
+  PipeWire playback and capture were available after resume.
