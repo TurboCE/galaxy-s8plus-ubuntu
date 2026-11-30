@@ -9871,3 +9871,8 @@ each protected partition backup matched its recorded hash. The
 USB diagnostic gadget was still present. The initramfs status
 probe and SSH did not respond, and no TWRP ADB device appeared.
 No new BOOT was written during this check.
+
+The BOOT verifier scanned 213 locally retained Android boot images.
+It accepted 211, rejected the one known legacy lens topology, and
+rejected the separate known multiple-owner CAM0 image. The full
+BOOT rollback suite also passed all seven tests.
