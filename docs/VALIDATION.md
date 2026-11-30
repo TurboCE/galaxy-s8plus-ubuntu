@@ -9667,5 +9667,7 @@ as errors. A mixed FIFO retained wake/status completions and
 contact enter/motion/release, kept unsupported control IDs out of
 the hover and error handlers, and still reported genuine error
 records. The generic STMFTS decoding and empty FIFO termination
-also passed. An ARM64 build and physical touch after suspend with
-this change are pending.
+also passed. The updated driver object cross-compiled for AArch64
+with W=1. The running GNOME Wayland session still held a KMS card
+and a render node, with PipeWire and WirePlumber active. Physical
+touch after suspend with the updated driver remains unverified.
