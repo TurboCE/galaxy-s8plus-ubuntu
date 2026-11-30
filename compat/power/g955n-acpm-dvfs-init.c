@@ -6,6 +6,7 @@
  */
 #include <crypto/sha2.h>
 #include <linux/bitfield.h>
+#include <linux/cpufreq.h>
 #include <linux/delay.h>
 #include <linux/firmware.h>
 #include <linux/io.h>
@@ -57,6 +58,10 @@ MODULE_PARM_DESC(activate, "Replace the Samsung boot plugin with the checked DVF
 static bool test_cpu_step;
 module_param(test_cpu_step, bool, 0400);
 MODULE_PARM_DESC(test_cpu_step, "Test and restore one stock little-cluster step");
+
+static bool register_cpufreq;
+module_param(register_cpufreq, bool, 0400);
+MODULE_PARM_DESC(register_cpufreq, "Register the verified little-cluster CPUFreq trial policy");
 
 struct acpm_queue {
 	u32 id;
@@ -268,7 +273,7 @@ static int apm_inspect_cpu_table(void __iomem *map, unsigned int domain,
 }
 
 static int apm_request_little_rate(void __iomem *mailbox, const struct acpm_queue *queue,
-				   u32 target, u32 seq)
+				   u32 target, u32 seq, bool verbose)
 {
 	/* Samsung ACPM FREQ_REQ is word 2 = 0, with a rate in kHz in word 1. */
 	u32 request[4] = { APM_CPU_LITTLE, target };
@@ -283,7 +288,9 @@ static int apm_request_little_rate(void __iomem *mailbox, const struct acpm_queu
 	for (attempt = 0; attempt < 10; attempt++) {
 		ret = apm_read_cpu_clock(APM_CPU_LITTLE, &measured);
 		if (!ret && measured == target) {
-			pr_info("g955n-acpm-dvfs: little cluster verified at %u kHz\n", target);
+			if (verbose)
+				pr_info("g955n-acpm-dvfs: little cluster verified at %u kHz\n",
+					target);
 			return 0;
 		}
 		usleep_range(1000, 1500);
@@ -306,10 +313,117 @@ static int apm_test_little_step(void __iomem *sram, void __iomem *mailbox,
 	if (ret)
 		return ret;
 
-	ret = apm_request_little_rate(mailbox, &queue, APM_TEST_LOWER_KHZ, 3);
-	restore = apm_request_little_rate(mailbox, &queue, APM_TEST_START_KHZ, 4);
+	ret = apm_request_little_rate(mailbox, &queue, APM_TEST_LOWER_KHZ, 3, true);
+	restore = apm_request_little_rate(mailbox, &queue, APM_TEST_START_KHZ, 4, true);
 	return restore ?: ret;
 }
+
+#ifdef CONFIG_CPU_FREQ
+static struct cpufreq_frequency_table little_freqs[] = {
+	{ .frequency = APM_TEST_LOWER_KHZ },
+	{ .frequency = APM_TEST_START_KHZ },
+	{ .frequency = CPUFREQ_TABLE_END },
+};
+
+static struct {
+	void __iomem *sram;
+	void __iomem *mailbox;
+	struct acpm_queue little_queue;
+	u32 seq;
+} apm_cpufreq;
+
+static unsigned int g955n_cpufreq_get(unsigned int cpu)
+{
+	u32 rate;
+
+	if (cpu >= 4 || apm_read_cpu_clock(APM_CPU_LITTLE, &rate))
+		return 0;
+	return rate;
+}
+
+static int g955n_cpufreq_init(struct cpufreq_policy *policy)
+{
+	unsigned int cpu, rate = g955n_cpufreq_get(policy->cpu);
+
+	if (rate != APM_TEST_START_KHZ && rate != APM_TEST_LOWER_KHZ)
+		return -ENODEV;
+
+	cpumask_clear(policy->cpus);
+	for (cpu = 0; cpu < 4; cpu++)
+		if (cpu_possible(cpu))
+			cpumask_set_cpu(cpu, policy->cpus);
+
+	policy->shared_type = CPUFREQ_SHARED_TYPE_ALL;
+	policy->cur = rate;
+	policy->freq_table = little_freqs;
+	policy->cpuinfo.transition_latency = 15 * NSEC_PER_MSEC;
+	policy->suspend_freq = APM_TEST_START_KHZ;
+	return 0;
+}
+
+static int g955n_cpufreq_target(struct cpufreq_policy *policy, unsigned int index)
+{
+	u32 previous = g955n_cpufreq_get(policy->cpu);
+	u32 rate;
+	int ret, restore;
+
+	if (index >= ARRAY_SIZE(little_freqs) - 1)
+		return -EINVAL;
+	if (previous != APM_TEST_START_KHZ && previous != APM_TEST_LOWER_KHZ)
+		return -EAGAIN;
+
+	rate = little_freqs[index].frequency;
+	if (rate == previous)
+		return 0;
+
+	/* Core CPUFreq serializes target requests for this shared policy. */
+	apm_cpufreq.seq = apm_cpufreq.seq % FIELD_MAX(APM_SEQ) + 1;
+	ret = apm_request_little_rate(apm_cpufreq.mailbox, &apm_cpufreq.little_queue,
+				      rate, apm_cpufreq.seq, false);
+	if (ret && g955n_cpufreq_get(policy->cpu) != previous) {
+		apm_cpufreq.seq = apm_cpufreq.seq % FIELD_MAX(APM_SEQ) + 1;
+		restore = apm_request_little_rate(apm_cpufreq.mailbox, &apm_cpufreq.little_queue,
+						  previous, apm_cpufreq.seq, false);
+		if (restore)
+			pr_err("g955n-acpm-dvfs: cannot restore %u kHz: %d\n", previous, restore);
+	}
+	return ret;
+}
+
+static struct cpufreq_driver g955n_cpufreq_driver = {
+	.name = "g955n-acpm",
+	.flags = CPUFREQ_NO_AUTO_DYNAMIC_SWITCHING,
+	.init = g955n_cpufreq_init,
+	.verify = cpufreq_generic_frequency_table_verify,
+	.get = g955n_cpufreq_get,
+	.suspend = cpufreq_generic_suspend,
+	.target_index = g955n_cpufreq_target,
+};
+
+static int apm_register_little_policy(void __iomem *sram, void __iomem *mailbox,
+				      u32 rate, unsigned int test_levels)
+{
+	int ret;
+
+	if (rate != APM_TEST_START_KHZ || test_levels != (BIT(0) | BIT(1)))
+		return -EINVAL;
+
+	ret = apm_prepare_queue(sram, &apm_cpufreq.little_queue,
+				APM_DVFS_CHANNEL, BIT(4), 7);
+	if (ret)
+		return ret;
+
+	apm_cpufreq.sram = sram;
+	apm_cpufreq.mailbox = mailbox;
+	apm_cpufreq.seq = 3;
+	ret = cpufreq_register_driver(&g955n_cpufreq_driver);
+	if (ret) {
+		apm_cpufreq.sram = NULL;
+		apm_cpufreq.mailbox = NULL;
+	}
+	return ret;
+}
+#endif
 
 static int apm_dvfs_init(struct device *dev, void __iomem *sram,
 			 void __iomem *mailbox, const struct firmware *fw)
@@ -379,6 +493,10 @@ read_map:
 	pr_info("g955n-acpm-dvfs: domain 3 CMU CPU frequency %u kHz\n", rate);
 	if (test_cpu_step)
 		ret = apm_test_little_step(sram, mailbox, rate, test_levels);
+#ifdef CONFIG_CPU_FREQ
+	if (register_cpufreq)
+		ret = apm_register_little_policy(sram, mailbox, rate, test_levels);
+#endif
 	return ret;
 }
 
@@ -391,8 +509,12 @@ static int __init g955n_acpm_dvfs_probe(void)
 	struct resource mem, regs;
 	int ret;
 
-	if (test_cpu_step && !activate)
+	if ((test_cpu_step || register_cpufreq) && !activate)
 		return -EINVAL;
+	if (register_cpufreq && test_cpu_step)
+		return -EINVAL;
+	if (register_cpufreq && !IS_ENABLED(CONFIG_CPU_FREQ))
+		return -EOPNOTSUPP;
 	if (!of_machine_is_compatible("samsung,dream2lteks"))
 		return -ENODEV;
 
@@ -426,19 +548,33 @@ static int __init g955n_acpm_dvfs_probe(void)
 	sram = ioremap(mem.start, resource_size(&mem));
 	mailbox = ioremap(regs.start, resource_size(&regs));
 	ret = sram && mailbox ? apm_dvfs_init(&pdev->dev, sram, mailbox, fw) : -ENOMEM;
-	if (mailbox)
-		iounmap(mailbox);
-	if (sram)
-		iounmap(sram);
+	if (!register_cpufreq || ret) {
+		if (mailbox)
+			iounmap(mailbox);
+		if (sram)
+			iounmap(sram);
+	}
 release:
 	release_firmware(fw);
 put:
 	put_device(&pdev->dev);
 	/* The one-shot diagnostic does not leave an inert module loaded. */
-	return ret ?: -ECANCELED;
+	return register_cpufreq ? ret : ret ?: -ECANCELED;
+}
+
+static void __exit g955n_acpm_dvfs_exit(void)
+{
+#ifdef CONFIG_CPU_FREQ
+	if (apm_cpufreq.mailbox) {
+		cpufreq_unregister_driver(&g955n_cpufreq_driver);
+		iounmap(apm_cpufreq.mailbox);
+		iounmap(apm_cpufreq.sram);
+	}
+#endif
 }
 
 module_init(g955n_acpm_dvfs_probe);
+module_exit(g955n_acpm_dvfs_exit);
 MODULE_FIRMWARE(APM_DVFS_FILE);
 MODULE_DESCRIPTION("SM-G955N opt-in ACPM DVFS firmware and table qualification");
 MODULE_LICENSE("GPL");

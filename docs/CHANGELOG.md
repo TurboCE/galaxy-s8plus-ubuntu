@@ -3423,3 +3423,8 @@ standard udev camera paths for the reviewed camera stack.
 - Add an opt-in ACPM firmware and CMU qualification module. On the
   SM-G955N it attached Samsung's DVFS plug-in and verified a little
   cluster transition from 1053 MHz to 949 MHz and back.
+
+
+- Add a 6.18 CPUFreq trial profile and a shared little-cluster
+  userspace policy. Verified both rates through the standard sysfs
+  interface before and after an RTC-woken suspend.

@@ -70,8 +70,16 @@ requests the validated 949 MHz entry, independently measures the
 clock, and restores 1053 MHz. Samsung assigns both points the same
 676 MHz minimum MIF constraint.
 
-A successful run logs its result and returns `ECANCELED` so a kernel
-built without module unloading does not retain an inert module.
-Reboot after the trial to restore the original boot plug-in. CPUFreq
-policy registration, automatic frequency selection, thermal cooling
-and deep idle still need their own integration and qualification.
+A successful one-shot run logs its result and returns `ECANCELED`.
+Reboot after the trial to restore the original boot plug-in.
+
+For an Ubuntu CPUFreq trial, merge
+`config/mainline618-cpufreq-trial.fragment` into the 6.18 kernel
+configuration and build the module against that image. Load the
+module with `activate=1 register_cpufreq=1`. The userspace governor
+starts at 1053 MHz. The shared policy for CPUs 0–3 exposes the two
+verified rates. `scaling_setspeed` requests the transition and
+`cpuinfo_cur_freq` reads the CMU clock. The policy returns to
+1053 MHz for suspend and can accept both rates after resume.
+Big-cluster control, wider frequency tables, automatic frequency
+selection, thermal cooling and deeper CPU idle remain under test.

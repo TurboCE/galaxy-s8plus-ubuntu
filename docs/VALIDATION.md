@@ -9364,3 +9364,25 @@ firmware or trial kernel module was installed persistently. The
 retained configuration still has CPUFreq disabled. Full CPUFreq
 policies and governor operation, thermal cooling and deeper CPU
 idle remain open.
+
+
+### Native Ubuntu CPUFreq userspace policy
+
+The CPUFreq trial kernel retained the working hardware DT, initramfs,
+kernel release, Samsung device compatible strings and all exported
+symbols from the previous configuration. Its Linux CPUFreq core uses
+the userspace governor for this trial. The driver module built with
+W=1 against the exact trial build.
+
+On the SM-G955N the g955n-acpm driver published policy0 for CPUs 0–3
+and presented 949000 and 1053000 kHz. Two round trips were issued
+through sysfs scaling_setspeed. The independent cpuinfo_cur_freq
+readback matched every request. Starting from 949 MHz, the driver
+restored 1053 MHz on suspend. The RTC woke the same boot after
+21.70 seconds and sysfs verified another round trip. Wi-Fi,
+Wayland Panfrost, both PipeWire camera sources, simultaneous
+PipeWire playback and capture, and NFC polling passed after resume.
+
+This qualifies the two tested points within one shared CPU policy.
+Autonomous governor behavior, thermal control, wider operating
+points, big-cluster control and deep CPU idle remain open.
