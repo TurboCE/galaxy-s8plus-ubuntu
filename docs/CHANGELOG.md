@@ -3472,3 +3472,11 @@ standard udev camera paths for the reviewed camera stack.
 - Added a CPU clock preflight before the ACPM plug-in replacement.
   Moved automatic activation behind a systemd timer so normal startup
   does not order itself after the ACPM loader.
+
+## 2026-11-30 — diagnose the handoff from initramfs to Ubuntu
+
+- Record UFS, mount and desktop milestones in pmsg and extend Ubuntu's
+  retained transport sample with core service states.
+- Keep the early USB diagnostic reader until the final mount moves.
+  Prepared a normal BOOT without the per-boot benchmark commands and
+  an otherwise identical comparison with CPUFreq activation masked.

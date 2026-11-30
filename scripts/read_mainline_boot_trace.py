@@ -42,6 +42,31 @@ def stages(data):
     return results
 
 
+
+def checkpoints(data):
+    """Summarize the end of the most recent boot retained in pmsg."""
+    start = data.rfind(b"G955N BOOT STAGE initramfs ")
+    if start >= 0:
+        data = data[start:]
+
+    checkpoint = re.findall(rb"G955N BOOT STAGE ([a-z0-9-]+)(?: uptime=([0-9.]+))?\n", data)
+    stopped = re.findall(rb"G955N BOOT STOP ([ -~]{1,160})\n", data)
+    units = re.findall(rb"G955N TRANSPORT SYSTEMD (multi-user=[a-z-]+ gdm=[a-z-]+ "
+                       rb"ssh=[a-z-]+ cpufreq=[a-z-]+)\n", data)
+    lines = []
+    if checkpoint:
+        stage, uptime = checkpoint[-1]
+        label = stage.decode("ascii")
+        if uptime:
+            label += f" at {uptime.decode('ascii')} s"
+        lines.append(f"Last initramfs checkpoint: {label}")
+    if stopped:
+        lines.append(f"Initramfs stopped: {stopped[-1].decode('ascii')}")
+    if units:
+        lines.append(f"Last Ubuntu service snapshot: {units[-1].decode('ascii')}")
+    return lines
+
+
 def read_pmsg(adb):
     subprocess.run(
         adb + ["shell", 'test "$(id -u)" = 0 && test -n "$(getprop ro.twrp.version)" '
@@ -83,7 +108,13 @@ def main():
         with os.fdopen(fd, "wb") as output:
             output.write(data)
     found = stages(data)
-    print(" → ".join(found) if found else "Recovery pmsg has no SM-G955N 6.18 stage markers")
+    last = checkpoints(data)
+    if found:
+        print(" → ".join(found))
+    for message in last:
+        print(message)
+    if not found and not last:
+        print("Recovery pmsg has no SM-G955N 6.18 stage markers")
 
 
 if __name__ == "__main__":

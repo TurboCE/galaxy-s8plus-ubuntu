@@ -17,6 +17,9 @@ boot_timing() {
 
     read -r uptime _ < /proc/uptime
     log "SM-G955N BOOT TIME $1 $uptime seconds"
+    if [ -c /dev/pmsg0 ]; then
+        printf 'G955N BOOT STAGE %s uptime=%s\n' "$1" "$uptime" > /dev/pmsg0 || true
+    fi
 }
 
 log_g3d_snapshot() {
@@ -37,6 +40,9 @@ log_g3d_snapshot() {
 
 stop() {
     log "$*"
+    if [ -c /dev/pmsg0 ]; then
+        printf 'G955N BOOT STOP %s\n' "$*" > /dev/pmsg0 || true
+    fi
     if [ -r /proc/cmdline ] && [ -x /sbin/reboot-recovery ]; then
         case " $("$BB" cat /proc/cmdline) " in
             *" g955n.ufs_return=1 "*)
@@ -458,9 +464,12 @@ EOF
 start_ufs_hs_module() {
     [ -r /bin/ufs-exynos.ko ] || stop 'UFS HS module unavailable'
     (
-        log 'Starting UFS HS module'
-        if ! "$BB" insmod /bin/ufs-exynos.ko exynos8895_hs_trial=1; then
+        boot_timing ufs-module-start
+        if "$BB" insmod /bin/ufs-exynos.ko exynos8895_hs_trial=1; then
+            boot_timing ufs-module-ready
+        else
             log 'UFS HS module load failed'
+            boot_timing ufs-module-failed
         fi
     ) &
 }
@@ -537,6 +546,7 @@ case " $("$BB" cat /proc/cmdline) " in
     *" g955n.usb_diag=1 "*|*" g955n.usb_login=1 "*)
         if start_usb_gadget; then
             log 'USB ACM gadget bound'
+            boot_timing usb-bound
             case " $("$BB" cat /proc/cmdline) " in
                 *" g955n.usb_diag=1 "*)
                     case " $("$BB" cat /proc/cmdline) " in
@@ -735,7 +745,11 @@ case " $("$BB" cat /proc/cmdline) " in
 esac
 
 case " $("$BB" cat /proc/cmdline) " in
-    *" g955n.panfrost_diag=1 "*) probe_panfrost_render || true ;;
+    *" g955n.panfrost_diag=1 "*)
+        boot_timing panfrost-probe-start
+        probe_panfrost_render || true
+        boot_timing panfrost-probe-end
+        ;;
 esac
 
 case " $("$BB" cat /proc/cmdline) " in
@@ -744,25 +758,32 @@ case " $("$BB" cat /proc/cmdline) " in
 esac
 if [ -n "$diag_pid" ]; then
     [ -n "$usb_handoff_done" ] || wait_for_usb_handoff || true
-    kill "$diag_pid" 2>/dev/null || true
 fi
 
 # Mount the verified Ubuntu filesystem afresh so ext4 can replay its journal.
 efsdev=$(partdev EFS) || stop 'UFS EFS unavailable'
+boot_timing root-remount-start
 "$BB" umount /newroot || stop 'Cannot unmount read-only root'
 "$BB" mount -t ext4 -o rw,noatime "$rootdev" /newroot ||
     stop 'Ubuntu root mount failed'
+boot_timing root-remount-ready
 for dir in dev proc sys run efs; do
     [ -d "/newroot/$dir" ] || stop "Missing Ubuntu mountpoint $dir"
 done
+boot_timing efs-mount-start
 "$BB" mount -t ext4 -o ro,noload "$efsdev" /newroot/efs ||
     stop 'Read-only EFS mount failed'
+boot_timing efs-mount-ready
 prepare_ubuntu_services || stop 'Cannot stage Ubuntu services'
 case " $("$BB" cat /proc/cmdline) " in
     *" g955n.ubuntu_return=1 "*) prepare_ubuntu_trial_return || stop 'Cannot stage Ubuntu return timer' ;;
 esac
 case " $("$BB" cat /proc/cmdline) " in
-    *" g955n.desktop=1 "*) prepare_ubuntu_desktop || log 'Cannot stage Ubuntu framebuffer desktop' ;;
+    *" g955n.desktop=1 "*)
+        boot_timing desktop-prepare-start
+        prepare_ubuntu_desktop || log 'Cannot stage Ubuntu framebuffer desktop'
+        boot_timing desktop-prepare-end
+        ;;
 esac
 case " $("$BB" cat /proc/cmdline) " in
     *" g955n.desktop_suspend=1 "*) prepare_decon_suspend || log 'Cannot stage DECON suspend policy' ;;
@@ -776,4 +797,11 @@ for dir in proc sys run dev; do
     "$BB" mount --move "/$dir" "/newroot/$dir" ||
         stop "Cannot move $dir to Ubuntu root"
 done
+# Release ACM only after the last mount succeeds. Ubuntu reopens it via getty.
+if [ -n "$diag_pid" ]; then
+    kill "$diag_pid" 2>/dev/null || true
+fi
+if [ -c /newroot/dev/pmsg0 ]; then
+    printf 'G955N BOOT STAGE mounts-moved\n' > /newroot/dev/pmsg0 || true
+fi
 exec "$BB" switch_root /newroot /sbin/init

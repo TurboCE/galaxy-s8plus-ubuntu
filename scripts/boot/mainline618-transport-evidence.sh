@@ -18,6 +18,11 @@ gnome_state() {
     fi
 }
 
+unit_state() {
+    result=$(timeout 1 systemctl is-active "$1" 2>/dev/null) || true
+    printf '%s' "${result:-unavailable}"
+}
+
 exec 3>/dev/pmsg0
 printf 'G955N TRANSPORT BEGIN kernel=%s\n' "$(uname -r)" >&3
 
@@ -37,6 +42,11 @@ while [ "$sample" -lt 60 ]; do
         "$(read_state /sys/class/net/usb0/carrier)" \
         "$(read_state /sys/class/net/wlp1s0/operstate)" \
         "$(gnome_state)" >&3
+    if [ $((sample % 5)) -eq 0 ]; then
+        printf 'G955N TRANSPORT SYSTEMD multi-user=%s gdm=%s ssh=%s cpufreq=%s\n' \
+            "$(unit_state multi-user.target)" "$(unit_state gdm.service)" \
+            "$(unit_state ssh.service)" "$(unit_state g955n-cpufreq.service)" >&3
+    fi
     sample=$((sample + 1))
     sleep 5
 done

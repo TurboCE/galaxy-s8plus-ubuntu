@@ -9529,3 +9529,27 @@ after multi-user startup and has a 20-second activation deadline.
 The module built with W=1 against the retained kernel build.
 Ubuntu 24.04 systemd-analyze verified the service and timer definitions.
 This revision was not deployed while the handset was unreachable.
+
+### Boot checkpoints and paired recovery candidates
+
+The retained 6.18 BOOT enables both the Panfrost draw/readback probe
+and the UFS direct-read probe on every desktop boot. A stock-recovery
+exit still exposed the diagnostic USB descriptors but gave no serial
+response, active Ethernet link, Wi-Fi SSH, Tailscale SSH or readable
+TWRP ADB session. The exact stopping point remains unverified.
+
+Prepared a normal BOOT candidate that skips the two probes while
+retaining the UFS HS driver, framebuffer and GPU configuration.
+The comparison candidate adds only a systemd mask for automatic
+CPUFreq activation. Both images reuse the exact retained kernel and
+preserve the original DT properties outside the selected cmdline
+changes, the case-specific outer DT and the unchanged initramfs
+entries. Both use the same updated initramfs scripts. The scripts
+record early boot milestones and the first Ubuntu service states
+in the existing pmsg region. The recovery parser handles an
+incomplete ring record and ignores service states before the most
+recent initramfs entry marker.
+
+Both BOOT images passed the offline packaging and CAM0 ownership
+checks. The trace reader, BOOT guards and restore tests passed.
+Neither image was installed during this turn.

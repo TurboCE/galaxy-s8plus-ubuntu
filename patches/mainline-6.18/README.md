@@ -164,6 +164,22 @@ running with its authenticated USB serial login. Keep the recovery on
 initramfs failure enabled with `g955n.ufs_return=1`. The serial login
 does not require the early diagnostic command reader.
 
+For a normal desktop boot, omit the UFS direct-read and Panfrost test
+commands (`g955n.ufs_read_diag=1`, `g955n.panfrost_diag=1` and its
+`g955n.panfrost_linear_dmabuf=1` suboption). Keep the UFS HS driver
+and the established desktop and DRM configuration. The probes can
+still be enabled for a separate diagnostic boot.
+
+The initramfs records UFS, root mounting, desktop setup and PID 1
+handoff in the existing pmsg region when the kernel provides it.
+With `g955n.usb_diag=1`, the early serial command reader stays
+available until the final mount moves succeed. With
+`g955n.transport_evidence=1`, Ubuntu also records service states
+and transport samples. The recovery trace reader summarizes the
+latest available checkpoint and systemd snapshot from verified TWRP.
+For a comparison isolating automatic CPUFreq startup, use the same
+candidate with `systemd.mask=g955n-cpufreq.service` added.
+
 For the G3D power snapshot, also apply proposal 0063 to uniLoader and
 reserve five cells under `/chosen` in the embedded DTB. Use
 `samsung,g955n-g3d-power-snapshot` with each cell initialized to
