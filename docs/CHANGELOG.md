@@ -3389,3 +3389,9 @@ standard udev camera paths for the reviewed camera stack.
   backlight service when the reviewed module tree contains the
   matching panel driver and its dependencies. The normal packaged
   GNOME power service can control the OLED on that configuration.
+
+## 2026-11-30 — Refresh stale Wi-Fi inputs for GNSS assistance
+
+- GNSS network assistance filters stale and unknown NetworkManager
+  observations, requests a bounded scan when needed, and checks the
+  GNOME location preference again before making a network lookup.

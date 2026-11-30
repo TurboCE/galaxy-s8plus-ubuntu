@@ -36,8 +36,12 @@ read-only. An indoor test verified the NMEA feed and a coarse GeoClue network
 estimate. Satellite reception and a GNSS position fix are pending.
 
 The GeoClue drop-in uses BeaconDB for network positioning and disables
-coverage submissions. Network assistance uses recent Wi-Fi results and
-available LTE cells from ModemManager, with IP fallback. The lookup runs
+coverage submissions. Network assistance uses Wi-Fi results from the
+last two minutes and available LTE cells from ModemManager, with IP
+fallback. If fewer than two usable Wi-Fi results remain, the helper
+requests one NetworkManager scan and waits briefly for updated results.
+The signal quality reported by NetworkManager only ranks candidates.
+No estimated dBm, SSID or scan data is logged. The lookup runs
 while Ubuntu Location Services is enabled. A private short-lived estimate
 can seed the receiver, and a synchronized system clock supplies UTC.
 Vendor GNSS processes stay network isolated.

@@ -35,27 +35,76 @@ def call(bus, dest, path, interface, method, parameters=None):
                          Gio.DBusCallFlags.NONE, 2200, None).unpack()[0]
 
 
-def wifi_points(bus):
-    devices = call(bus, NM, '/org/freedesktop/NetworkManager', NM, 'GetDevices')
+WIFI = NM + '.Device.Wireless'
+AP_MAX_AGE = 120
+WIFI_SCAN_WAIT = 4.5
+
+
+def recent_wifi_points(bus, access_points):
+    now = int(time.clock_gettime(time.CLOCK_BOOTTIME))
     candidates = {}
-    for device in devices:
+    for path in access_points[:48]:
         try:
-            paths = call(bus, NM, device, NM + '.Device.Wireless', 'GetAccessPoints')
+            props = call(bus, NM, path, 'org.freedesktop.DBus.Properties', 'GetAll',
+                         GLib.Variant('(s)', (NM + '.AccessPoint',)))
         except GLib.Error:
             continue
-        for path in paths[:48]:
-            try:
-                props = call(bus, NM, path, 'org.freedesktop.DBus.Properties', 'GetAll',
-                             GLib.Variant('(s)', (NM + '.AccessPoint',)))
-            except GLib.Error:
-                continue
-            address = props.get('HwAddress', '')
-            ssid = bytes(props.get('Ssid', []))
-            if (not ssid or ssid.endswith(b'_nomap') or not re.fullmatch(r'(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}', address)
-                    or int(address[:2], 16) & 3 or address == '00:00:00:00:00:00'):
-                continue
-            candidates[address.upper()] = props.get('Strength', 0)
+        seen = props.get('LastSeen', -1)
+        if seen < 0 or not 0 <= now - seen <= AP_MAX_AGE:
+            continue
+        address = props.get('HwAddress', '')
+        ssid = bytes(props.get('Ssid', []))
+        if (not ssid or ssid.endswith(b'_nomap') or not re.fullmatch(r'(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}', address)
+                or int(address[:2], 16) & 3 or address == '00:00:00:00:00:00'):
+            continue
+        address = address.upper()
+        candidates[address] = max(candidates.get(address, 0), props.get('Strength', 0))
     return [{'macAddress': address} for address in sorted(candidates, key=candidates.get, reverse=True)[:12]]
+
+
+def refresh_wifi_scan(bus, device):
+    last_scan = GLib.Variant('(ss)', (WIFI, 'LastScan'))
+    try:
+        previous = call(bus, NM, device, 'org.freedesktop.DBus.Properties', 'Get', last_scan)
+        try:
+            bus.call_sync(NM, device, WIFI, 'RequestScan', GLib.Variant('(a{sv})', ({},)),
+                          None, Gio.DBusCallFlags.NONE, 1000, None)
+        except GLib.Error:
+            # NetworkManager may already be scanning for the desktop client.
+            pass
+        deadline = time.monotonic() + WIFI_SCAN_WAIT
+        while time.monotonic() < deadline:
+            current = call(bus, NM, device, 'org.freedesktop.DBus.Properties', 'Get', last_scan)
+            if current > previous:
+                break
+            time.sleep(0.2)
+    except GLib.Error:
+        pass
+
+
+def wifi_points(bus):
+    devices = call(bus, NM, '/org/freedesktop/NetworkManager', NM, 'GetDevices')
+    wifi_devices = []
+    access_points = []
+    for device in devices:
+        try:
+            access_points.extend(call(bus, NM, device, WIFI, 'GetAccessPoints'))
+            wifi_devices.append(device)
+        except GLib.Error:
+            continue
+    points = recent_wifi_points(bus, access_points)
+    if len(points) >= 2 or not wifi_devices:
+        return points
+
+    # The handset has one Wi-Fi radio. Keep any scan wait bounded so a
+    # missing network estimate does not indefinitely delay receiver start.
+    device = wifi_devices[0]
+    refresh_wifi_scan(bus, device)
+    try:
+        access_points = call(bus, NM, device, WIFI, 'GetAccessPoints') + access_points
+    except GLib.Error:
+        pass
+    return recent_wifi_points(bus, list(dict.fromkeys(access_points)))
 
 
 def cell_towers(bus):
@@ -120,11 +169,18 @@ def main():
         payload['wifiAccessPoints'] = wifi
     if cells:
         payload['cellTowers'] = cells
+    if not location_enabled():
+        target.unlink(missing_ok=True)
+        return
+    print(f"GNSS network assistance: {len(payload.get('wifiAccessPoints', []))} recent Wi-Fi entries")
     try:
         seed = lookup(payload)
     except (OSError, KeyError, TypeError, ValueError):
         seed = None
-    if not seed or not location_enabled():
+    if not location_enabled():
+        target.unlink(missing_ok=True)
+        return
+    if not seed:
         print('GNSS coarse network seed unavailable')
         return
     with tempfile.NamedTemporaryFile(mode='w', dir=target.parent, delete=False) as output:

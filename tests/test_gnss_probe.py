@@ -61,6 +61,63 @@ class LtoCache(unittest.TestCase):
             lto.sources(b'XTRA_SERVER_1=http://unreviewed.invalid/4day/v5/latest/lto2.dat\n')
 
 
+class WifiAssistance(unittest.TestCase):
+    def setUp(self):
+        mock_gi = mock.Mock()
+        with mock.patch.dict('sys.modules', {'gi': mock_gi, 'gi.repository': mock_gi.repository}):
+            assistance_spec = importlib.util.spec_from_file_location(
+                'gnss_assistance', probe.with_name('assistance.py'))
+            self.assistance = importlib.util.module_from_spec(assistance_spec)
+            assistance_spec.loader.exec_module(self.assistance)
+
+    def test_recent_access_points_exclude_stale_private_and_opt_out_entries(self):
+        m = self.assistance
+        points = {
+            'old': {'HwAddress': '10:00:00:00:00:01', 'LastSeen': 100},
+            'unknown': {'HwAddress': '10:00:00:00:00:02', 'LastSeen': -1},
+            'private': {'HwAddress': '12:00:00:00:00:03', 'LastSeen': 498},
+            'nomap': {'HwAddress': '10:00:00:00:00:04', 'LastSeen': 499, 'Ssid': b'wifi_nomap'},
+            'future': {'HwAddress': '10:00:00:00:00:05', 'LastSeen': 501},
+            'weaker': {'HwAddress': '10:00:00:00:00:06', 'LastSeen': 499, 'Strength': 20},
+            'stronger': {'HwAddress': '10:00:00:00:00:07', 'LastSeen': 498, 'Strength': 90},
+        }
+        def properties(_bus, _name, path, *_args):
+            return {'Ssid': b'wifi', **points[path]}
+        # CLOCK_BOOTTIME is Linux-only; provide the numeric Linux clock ID on macOS.
+        with mock.patch.object(m.time, 'CLOCK_BOOTTIME', 7, create=True), \
+             mock.patch.object(m.time, 'clock_gettime', return_value=500), \
+             mock.patch.object(m, 'call', side_effect=properties):
+            self.assertEqual(m.recent_wifi_points(None, list(points)), [
+                {'macAddress': '10:00:00:00:00:07'},
+                {'macAddress': '10:00:00:00:00:06'},
+            ])
+
+    def test_disabling_location_during_scan_prevents_network_lookup(self):
+        m = self.assistance
+        with TemporaryDirectory() as directory, mock.patch.dict('os.environ', {'STATE_DIRECTORY': directory}):
+            seed = Path(directory) / 'seed'
+            seed.write_bytes(b'old')
+            os.utime(seed, (1, 1))
+            with mock.patch.object(m, 'location_enabled', side_effect=[True, False]), \
+                 mock.patch.object(m, 'wifi_points', return_value=[{}, {}]), \
+                 mock.patch.object(m, 'cell_towers', return_value=[]), \
+                 mock.patch.object(m, 'lookup') as lookup:
+                m.main()
+                lookup.assert_not_called()
+            self.assertFalse(seed.exists())
+
+    def test_stale_results_wait_for_a_scan_and_use_new_access_points(self):
+        m = self.assistance
+        bus = mock.Mock()
+        points = [{'macAddress': '10:00:00:00:00:01'}, {'macAddress': '10:00:00:00:00:02'}]
+        with mock.patch.object(m, 'call', side_effect=[
+                 ['/wifi'], ['/old'], 100, 120, ['/new'],
+             ]), mock.patch.object(m, 'recent_wifi_points', side_effect=[[], points]) as select:
+            self.assertEqual(m.wifi_points(bus), points)
+            self.assertEqual(select.call_args.args[1], ['/new', '/old'])
+        self.assertEqual(bus.call_sync.call_args.args[3], 'RequestScan')
+
+
 class HubReadiness(unittest.TestCase):
     def setUp(self):
         lto = mock.Mock()

@@ -9188,3 +9188,42 @@ The complete offline finalizer passed e2fsck and SHA-256 checks
 on the generated ext4 image. Readback from the image matched the
 backlight unit byte for byte and confirmed its graphical.target
 symlink. The new image was not flashed to the test handset.
+
+## 2026-11-30 — GNSS recovery and Wi-Fi assistance freshness
+
+A 165-second standard Ubuntu GeoClue request first received the
+coarse network estimate. The vendor engine then exited with no
+NMEA even though UTC, coarse position and 119431 bytes of XTRA
+data were accepted. Systemd ran the rate-limited recovery and
+GeoClue opened a second acquisition. That run stopped cleanly,
+with 894 checksum-valid NMEA reports and zero satellite reports
+or location callbacks. GeoClue kept returning a 25 km estimate.
+
+The board's GNSS enable pin stayed high after acquisition. A
+separate idle power-release experiment did not restore NMEA on
+the next request, so no automatic GPIO power-off was installed.
+This does not qualify GNSS idle power management.
+
+The old network helper selected nine Wi-Fi candidates when all
+queried observations were stale or had no useful timestamp.
+The replacement uses NetworkManager's boot-time LastSeen values
+and only includes observations from the last two minutes. A
+handset scan finished after 3.47 seconds. With the new bounded
+scan window the assistance unit submitted two recent candidates
+and produced a fresh, private 25 km uncertainty estimate. No
+coordinates, Wi-Fi names or addresses were recorded. If the
+user disables Location Services during a scan, the updated
+helper drops the cached seed and skips the network request.
+
+The helper and socket staged successfully in the offline mainline
+image with the same ARM64 GNSS client as the handset. Satellite
+reception, a GNSS position fix and assisted time to first fix
+remain unqualified.
+
+After installing the final helper, a first direct receiver request
+still reproduced the vendor engine exit. The recovery handler ran
+and the following request received its first NMEA sentence after
+33.99 seconds and 299 checksummed sentences in total. The HAL
+stopped cleanly and reported zero satellite or location callbacks.
+The hub remained ready and the BOOT hash and default bottom
+speaker routing matched the pre-test state.
