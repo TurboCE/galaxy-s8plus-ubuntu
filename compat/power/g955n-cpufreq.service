@@ -1,0 +1,15 @@
+[Unit]
+Description=SM-G955N ACPM CPU frequency and cooling
+ConditionPathExists=/proc/device-tree/soc@0/thermal-sensor@10080000
+ConditionPathExists=/lib/firmware/exynos8895_acpm_dvfs.fw
+After=systemd-modules-load.service
+Before=display-manager.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/modprobe g955n_acpm_dvfs_init activate=1 register_cpufreq=1 include_big_cluster=1 allow_dynamic_governors=1
+ExecStartPost=/bin/sh -ec 'for path in /sys/devices/system/cpu/cpufreq/policy*; do echo schedutil > "$$path/scaling_governor"; done'
+
+[Install]
+WantedBy=multi-user.target

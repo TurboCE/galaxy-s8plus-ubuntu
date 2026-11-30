@@ -108,3 +108,23 @@ clocks against the verified 1794 MHz MIF baseline. That rate meets both
 Samsung MIF minimum constraints. ACPM requests from both policies are
 serialized on the shared firmware channel. Both policies return to
 their respective upper trial point for suspend.
+
+## Automatic CPU frequency and cooling
+
+Merge `config/mainline618-cpu-thermal.fragment` after CPUFreq and hwmon,
+and include `g955n-cpu-thermal.dtsi` in the Korean board tree. The TMU
+module preserves its hwmon interface and publishes two Linux thermal
+zones. The A53 and Mongoose policies match CPU device-tree compatibles
+because Linux can enumerate both types in an interleaved order. Linux
+binds each thermal zone to the matching CPUFreq cooling device. The
+trial uses the Korean revision 10 threshold of 76°C for the A53
+cluster and 83°C for the Mongoose cluster, with 5°C hysteresis.
+
+Build and install both modules against that kernel. Keep the
+`g955n_tmu_hwmon` modules-load entry. Install and enable
+`g955n-cpufreq.service` after provisioning the checked firmware from
+the handset's Samsung source. The service activates the two policies
+on the board DT that provides thermal binding and selects schedutil.
+It uses the two qualified operating points per cluster. Disable the
+service before restoring a kernel without the thermal integration, and
+restore the earlier hwmon module with that kernel.

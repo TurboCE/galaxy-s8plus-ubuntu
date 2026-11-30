@@ -9458,3 +9458,46 @@ missing-file message. The tested firmware remained active across resume
 and served both clusters. This was an explicit two-point trial for each
 cluster. Automatic frequency selection, temperature-dependent cooling
 and wider tables remain open.
+
+### Automatic CPU frequency and CPU thermal control
+
+The earlier CPUFreq trial verified the two hardware domain clocks.
+Inspection of the running kernel exposed an error in the first trial's
+logical CPU masks. The CPU DT nodes and MIDR reported A53 CPUs 0, 3, 4,
+and 5 and Mongoose CPUs 1, 2, 6, and 7. The corrected driver assigned
+the actual clusters to policy0 and policy1 respectively. The first
+thermal candidate also used the wrong address cell count under soc@0.
+Both issues were corrected and the working BOOT was restored before
+installing the revised image through verified recovery.
+
+The revised image preserved the previous hardware DT properties, kernel
+release, initramfs, and all 10,418 previous exported symbols. DT changes
+were confined to the TMU resources, CPU cooling declarations and thermal
+zones. Both updated drivers built with W=1. Linux bound the 76°C A53
+zone to the A53 cooling device and the 83°C Mongoose zone to the
+Mongoose cooling device.
+
+Schedutil moved each cluster between its two verified frequencies under
+idle and pinned workloads. A temporary lower trip activated cooling
+against the actual sensed temperature. With load still running, both
+thermal cooling devices entered state 1 and the independent CMU clocks
+settled at 949 MHz for the A53 and 962 MHz for the Mongoose. The revision
+10 thresholds were restored, the workload was stopped for the temperature
+to fall, and both devices returned to state 0. Load then reached the
+upper clock again on each policy.
+
+After an ordinary reboot the installed modules and boot service started
+both schedutil policies and bound both thermal zones without a manual
+command. Ubuntu showed nine hwmon temperatures, the Panfrost render node,
+Wi-Fi, GDM and the bottom speaker as the default audio route. Samsung's
+ACPM firmware was obtained from the device's reference source and
+verified before provisioning it locally. The trial recovery timer was
+removed after checks passed.
+
+Both schedutil policies and CPU thermal zones survived 21.45 seconds of
+RTC-woken s2idle on the same boot. USB SSH briefly timed out before
+returning, and Wi-Fi reconnected. The kernel recorded no missing ACPM
+firmware message. The FTS event and optional BCM4361 TXCAP lookup
+remain visible. Silent playback to the default bottom speaker route
+overlapped with 133,120 captured microphone frames. The complete
+BOOT readback matched the verified image after reboot and suspend.

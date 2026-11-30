@@ -74,6 +74,10 @@ static bool register_cpufreq;
 module_param(register_cpufreq, bool, 0400);
 MODULE_PARM_DESC(register_cpufreq, "Register the CPUFreq trial policy");
 
+static bool allow_dynamic_governors;
+module_param(allow_dynamic_governors, bool, 0400);
+MODULE_PARM_DESC(allow_dynamic_governors, "Allow automatic CPUFreq governors for the trial policies");
+
 static bool include_big_cluster;
 module_param(include_big_cluster, bool, 0400);
 MODULE_PARM_DESC(include_big_cluster, "Also register the guarded big-cluster CPUFreq trial policy");
@@ -385,6 +389,8 @@ static struct cpufreq_frequency_table big_freqs[] = {
 };
 
 static DEFINE_MUTEX(apm_freq_lock);
+static cpumask_t little_cpus;
+static cpumask_t big_cpus;
 static struct {
 	void __iomem *sram;
 	void __iomem *mailbox;
@@ -392,38 +398,68 @@ static struct {
 	u32 seq;
 } apm_cpufreq;
 
+static int g955n_match_cpu_clusters(void)
+{
+	unsigned int cpu;
+
+	cpumask_clear(&little_cpus);
+	cpumask_clear(&big_cpus);
+
+	/* Linux logical CPU numbering follows the boot DT node order. */
+	for_each_possible_cpu(cpu) {
+		struct device_node *node = of_get_cpu_node(cpu, NULL);
+
+		if (of_device_is_compatible(node, "arm,cortex-a53"))
+			cpumask_set_cpu(cpu, &little_cpus);
+		else if (of_device_is_compatible(node, "samsung,mongoose-m2"))
+			cpumask_set_cpu(cpu, &big_cpus);
+		of_node_put(node);
+	}
+
+	if (cpumask_weight(&little_cpus) != 4 || cpumask_weight(&big_cpus) != 4)
+		return -ENODEV;
+
+	return 0;
+}
+
 static unsigned int g955n_cpu_domain(unsigned int cpu)
 {
-	return cpu < 4 ? APM_CPU_LITTLE : APM_CPU_BIG;
+	if (cpumask_test_cpu(cpu, &little_cpus))
+		return APM_CPU_LITTLE;
+	if (include_big_cluster && cpumask_test_cpu(cpu, &big_cpus))
+		return APM_CPU_BIG;
+	return 0;
 }
 
 static unsigned int g955n_cpufreq_get(unsigned int cpu)
 {
+	unsigned int domain = g955n_cpu_domain(cpu);
 	u32 rate;
 
-	if (cpu >= (include_big_cluster ? 8 : 4) ||
-	    apm_read_cpu_clock(g955n_cpu_domain(cpu), &rate))
+	if (!domain || apm_read_cpu_clock(domain, &rate))
 		return 0;
 	return rate;
 }
 
 static int g955n_cpufreq_init(struct cpufreq_policy *policy)
 {
+	unsigned int domain = g955n_cpu_domain(policy->cpu);
+	unsigned int rate = g955n_cpufreq_get(policy->cpu);
 	struct cpufreq_frequency_table *table;
-	unsigned int first, cpu, rate = g955n_cpufreq_get(policy->cpu);
 
 	if (!rate)
 		return -ENODEV;
 
-	first = g955n_cpu_domain(policy->cpu) == APM_CPU_BIG ? 4 : 0;
-	table = first ? big_freqs : little_freqs;
+	if (domain == APM_CPU_BIG) {
+		cpumask_copy(policy->cpus, &big_cpus);
+		table = big_freqs;
+	} else {
+		cpumask_copy(policy->cpus, &little_cpus);
+		table = little_freqs;
+	}
+
 	if (rate != table[0].frequency && rate != table[1].frequency)
 		return -ENODEV;
-
-	cpumask_clear(policy->cpus);
-	for (cpu = first; cpu < first + 4; cpu++)
-		if (cpu_possible(cpu))
-			cpumask_set_cpu(cpu, policy->cpus);
 
 	policy->shared_type = CPUFREQ_SHARED_TYPE_ALL;
 	policy->cur = rate;
@@ -478,7 +514,7 @@ unlock:
 
 static struct cpufreq_driver g955n_cpufreq_driver = {
 	.name = "g955n-acpm",
-	.flags = CPUFREQ_NO_AUTO_DYNAMIC_SWITCHING,
+	.flags = CPUFREQ_IS_COOLING_DEV,
 	.init = g955n_cpufreq_init,
 	.verify = cpufreq_generic_frequency_table_verify,
 	.get = g955n_cpufreq_get,
@@ -510,6 +546,8 @@ static int apm_register_policies(void __iomem *sram, void __iomem *mailbox,
 	apm_cpufreq.sram = sram;
 	apm_cpufreq.mailbox = mailbox;
 	apm_cpufreq.seq = 3;
+	if (!allow_dynamic_governors)
+		g955n_cpufreq_driver.flags |= CPUFREQ_NO_AUTO_DYNAMIC_SWITCHING;
 	ret = cpufreq_register_driver(&g955n_cpufreq_driver);
 	if (ret) {
 		apm_cpufreq.sram = NULL;
@@ -608,7 +646,7 @@ static int __init g955n_acpm_dvfs_probe(void)
 
 	if ((test_cpu_step || register_cpufreq) && !activate)
 		return -EINVAL;
-	if (include_big_cluster && !register_cpufreq)
+	if ((include_big_cluster || allow_dynamic_governors) && !register_cpufreq)
 		return -EINVAL;
 	if (register_cpufreq && test_cpu_step)
 		return -EINVAL;
@@ -638,6 +676,11 @@ static int __init g955n_acpm_dvfs_probe(void)
 	}
 
 #ifdef CONFIG_CPU_FREQ
+	if (register_cpufreq) {
+		ret = g955n_match_cpu_clusters();
+		if (ret)
+			goto put;
+	}
 	if (include_big_cluster) {
 		ret = apm_check_mif_boot_rate();
 		if (ret)

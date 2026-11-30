@@ -9,6 +9,8 @@
 #include <linux/io.h>
 #include <linux/module.h>
 #include <linux/of.h>
+#include <linux/platform_device.h>
+#include <linux/thermal.h>
 
 #define TMU_SIZE	0x400
 #define TMU_CONTROL	0x20
@@ -17,6 +19,8 @@
 #define TMU_TWO_POINT	BIT(23)
 #define TMU_CODE	GENMASK(8, 0)
 #define TMU_TRIM85	GENMASK(17, 9)
+#define TMU_BIG_CHANNELS	0x3d
+#define TMU_BIG_OFFSET	20000
 
 struct g955n_tmu_channel {
 	const char *label;
@@ -48,11 +52,10 @@ static umode_t g955n_tmu_visible(const void *data, enum hwmon_sensor_types type,
 	return 0444;
 }
 
-static int g955n_tmu_read(struct device *dev, enum hwmon_sensor_types type,
-			  u32 attr, int channel, long *value)
+static int g955n_tmu_get_temperature(struct g955n_tmu *tmu, unsigned int channel,
+				     int *value)
 {
 	const struct g955n_tmu_channel *input = &g955n_channels[channel];
-	struct g955n_tmu *tmu = dev_get_drvdata(dev);
 	void __iomem *base = tmu->base[input->block];
 	unsigned int sensor = input->sensor;
 	unsigned int offset, shift;
@@ -84,6 +87,18 @@ static int g955n_tmu_read(struct device *dev, enum hwmon_sensor_types type,
 	return 0;
 }
 
+static int g955n_tmu_read(struct device *dev, enum hwmon_sensor_types type,
+			  u32 attr, int channel, long *value)
+{
+	int temperature, ret;
+
+	ret = g955n_tmu_get_temperature(dev_get_drvdata(dev), channel,
+					&temperature);
+	if (!ret)
+		*value = temperature;
+	return ret;
+}
+
 static int g955n_tmu_read_string(struct device *dev, enum hwmon_sensor_types type,
 				 u32 attr, int channel, const char **label)
 {
@@ -111,59 +126,149 @@ static const struct hwmon_chip_info g955n_tmu_chip = {
 	.info = g955n_tmu_info,
 };
 
-static int __init g955n_tmu_init(void)
+static int g955n_tmu_big_temperature(struct thermal_zone_device *zone, int *value)
+{
+	struct g955n_tmu *tmu = thermal_zone_device_priv(zone);
+	int highest = 0, temperature, ret;
+	unsigned int channel;
+
+	for (channel = 0; channel < ARRAY_SIZE(g955n_channels); channel++) {
+		if (!(TMU_BIG_CHANNELS & BIT(channel)))
+			continue;
+
+		ret = g955n_tmu_get_temperature(tmu, channel, &temperature);
+		if (ret)
+			return ret;
+
+		/* Samsung's balanced CPU reading weights sensor zero directly. */
+		if (channel)
+			temperature = max(temperature - TMU_BIG_OFFSET, 0);
+		highest = max(highest, temperature);
+	}
+	*value = highest;
+	return 0;
+}
+
+static int g955n_tmu_little_temperature(struct thermal_zone_device *zone, int *value)
+{
+	return g955n_tmu_get_temperature(thermal_zone_device_priv(zone), 1,
+					 value);
+}
+
+static const struct thermal_zone_device_ops g955n_tmu_big_ops = {
+	.get_temp = g955n_tmu_big_temperature,
+};
+
+static const struct thermal_zone_device_ops g955n_tmu_little_ops = {
+	.get_temp = g955n_tmu_little_temperature,
+};
+
+static int g955n_tmu_register(struct device *dev, struct platform_device *pdev)
 {
 	static const struct resource blocks[] = {
 		DEFINE_RES_MEM(0x10080000, TMU_SIZE),
 		DEFINE_RES_MEM(0x10084000, TMU_SIZE),
 	};
-	struct device *dev, *hwmon;
+	struct thermal_zone_device *zone;
 	struct g955n_tmu *tmu;
+	struct device *hwmon;
 	unsigned int index;
+
+	tmu = devm_kzalloc(dev, sizeof(*tmu), GFP_KERNEL);
+	if (!tmu)
+		return -ENOMEM;
+
+	for (index = 0; index < ARRAY_SIZE(blocks); index++) {
+		struct resource legacy = blocks[index];
+		struct resource *resource = &legacy;
+
+		if (pdev) {
+			resource = platform_get_resource(pdev, IORESOURCE_MEM, index);
+			if (!resource || resource->start != legacy.start ||
+			    resource_size(resource) != resource_size(&legacy))
+				return -EINVAL;
+		}
+		tmu->base[index] = devm_ioremap_resource(dev, resource);
+		if (IS_ERR(tmu->base[index]))
+			return PTR_ERR(tmu->base[index]);
+	}
+
+	if (pdev && IS_ENABLED(CONFIG_THERMAL_OF)) {
+		zone = devm_thermal_of_zone_register(dev, 0, tmu,
+						    &g955n_tmu_big_ops);
+		if (IS_ERR(zone))
+			return dev_err_probe(dev, PTR_ERR(zone),
+					     "cannot register the big CPU thermal zone\n");
+
+		zone = devm_thermal_of_zone_register(dev, 1, tmu,
+						    &g955n_tmu_little_ops);
+		if (IS_ERR(zone))
+			return dev_err_probe(dev, PTR_ERR(zone),
+					     "cannot register the little CPU thermal zone\n");
+	}
+
+	hwmon = devm_hwmon_device_register_with_info(dev, "g955n_tmu", tmu,
+						   &g955n_tmu_chip, NULL);
+	return PTR_ERR_OR_ZERO(hwmon);
+}
+
+static int g955n_tmu_probe(struct platform_device *pdev)
+{
+	return g955n_tmu_register(&pdev->dev, pdev);
+}
+
+static const struct of_device_id g955n_tmu_of_match[] = {
+	{ .compatible = "samsung,exynos8895-g955n-tmu" },
+	{ }
+};
+MODULE_DEVICE_TABLE(of, g955n_tmu_of_match);
+
+static struct platform_driver g955n_tmu_driver = {
+	.probe = g955n_tmu_probe,
+	.driver = {
+		.name = "g955n-tmu",
+		.of_match_table = g955n_tmu_of_match,
+	},
+};
+
+static int __init g955n_tmu_init(void)
+{
+	struct device_node *node;
+	struct device *dev;
+	bool has_tmu;
 	int ret;
 
 	if (!of_machine_is_compatible("samsung,dream2lteks"))
 		return -ENODEV;
 
+	node = of_find_matching_node(NULL, g955n_tmu_of_match);
+	has_tmu = of_device_is_available(node);
+	of_node_put(node);
+	if (has_tmu)
+		return platform_driver_register(&g955n_tmu_driver);
+
+	/* Existing BOOT images expose hwmon without a TMU node. */
 	dev = root_device_register("g955n-tmu");
 	if (IS_ERR(dev))
 		return PTR_ERR(dev);
 
-	tmu = devm_kzalloc(dev, sizeof(*tmu), GFP_KERNEL);
-	if (!tmu) {
-		ret = -ENOMEM;
-		goto unregister;
-	}
-
-	for (index = 0; index < ARRAY_SIZE(blocks); index++) {
-		struct resource block = blocks[index];
-
-		tmu->base[index] = devm_ioremap_resource(dev, &block);
-		if (IS_ERR(tmu->base[index])) {
-			ret = PTR_ERR(tmu->base[index]);
-			goto unregister;
-		}
-	}
-
-	hwmon = devm_hwmon_device_register_with_info(dev, "g955n_tmu", tmu,
-						  &g955n_tmu_chip, NULL);
-	if (IS_ERR(hwmon)) {
-		ret = PTR_ERR(hwmon);
-		goto unregister;
+	ret = g955n_tmu_register(dev, NULL);
+	if (ret) {
+		root_device_unregister(dev);
+		return ret;
 	}
 
 	g955n_tmu_device = dev;
 	return 0;
-
-unregister:
-	root_device_unregister(dev);
-	return ret;
 }
 module_init(g955n_tmu_init);
 
 static void __exit g955n_tmu_exit(void)
 {
-	root_device_unregister(g955n_tmu_device);
+	if (g955n_tmu_device)
+		root_device_unregister(g955n_tmu_device);
+	else
+		platform_driver_unregister(&g955n_tmu_driver);
 }
 module_exit(g955n_tmu_exit);
 

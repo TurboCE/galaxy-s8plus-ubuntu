@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: GPL-2.0-only
+
+&cpu0 {
+	#cooling-cells = <2>;
+};
+
+&cpu1 {
+	#cooling-cells = <2>;
+};
+
+&cpu2 {
+	#cooling-cells = <2>;
+};
+
+&cpu3 {
+	#cooling-cells = <2>;
+};
+
+&cpu4 {
+	#cooling-cells = <2>;
+};
+
+&cpu5 {
+	#cooling-cells = <2>;
+};
+
+&cpu6 {
+	#cooling-cells = <2>;
+};
+
+&cpu7 {
+	#cooling-cells = <2>;
+};
+
+&soc {
+	g955n_tmu: thermal-sensor@10080000 {
+		compatible = "samsung,exynos8895-g955n-tmu";
+		reg = <0x10080000 0x400>, <0x10084000 0x400>;
+		#thermal-sensor-cells = <1>;
+	};
+};
+
+/ {
+	thermal-zones {
+		big-cpu-thermal {
+			polling-delay-passive = <50>;
+			polling-delay = <1000>;
+			thermal-sensors = <&g955n_tmu 0>;
+
+			trips {
+				big_cpu_passive: cpu-passive {
+					temperature = <83000>;
+					hysteresis = <5000>;
+					type = "passive";
+				};
+			};
+
+			cooling-maps {
+				map0 {
+					trip = <&big_cpu_passive>;
+					cooling-device = <&cpu4 0 1>, <&cpu5 0 1>,
+						 <&cpu6 0 1>, <&cpu7 0 1>;
+				};
+			};
+		};
+
+		little-cpu-thermal {
+			polling-delay-passive = <50>;
+			polling-delay = <1000>;
+			thermal-sensors = <&g955n_tmu 1>;
+
+			trips {
+				little_cpu_passive: cpu-passive {
+					temperature = <76000>;
+					hysteresis = <5000>;
+					type = "passive";
+				};
+			};
+
+			cooling-maps {
+				map0 {
+					trip = <&little_cpu_passive>;
+					cooling-device = <&cpu0 0 1>, <&cpu1 0 1>,
+						 <&cpu2 0 1>, <&cpu3 0 1>;
+				};
+			};
+		};
+	};
+};

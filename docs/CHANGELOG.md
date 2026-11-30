@@ -3455,3 +3455,11 @@ standard udev camera paths for the reviewed camera stack.
 - Verified both policies with concurrent sysfs requests and after an
   RTC-woken suspend. GDM, Wi-Fi, temperature readings and simultaneous
   PipeWire playback and capture were available after resume.
+
+## 2026-11-30 — automatic CPU frequency and thermal limits
+
+- Corrected the CPUFreq policy masks using CPU DT compatibles. Linux
+  interleaves the A53 and Mongoose logical CPU numbers on this board.
+- Connected the two CPU thermal zones to standard Linux CPUFreq cooling.
+  Verified schedutil load response and thermal frequency limits on the
+  handset, then enabled the verified settings at boot.
