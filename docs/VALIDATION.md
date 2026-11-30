@@ -9227,3 +9227,31 @@ and the following request received its first NMEA sentence after
 stopped cleanly and reported zero satellite or location callbacks.
 The hub remained ready and the BOOT hash and default bottom
 speaker routing matched the pre-test state.
+
+
+## 2026-11-30 — NFC application API and charging status
+
+Built the pinned neard 0.20 source on Ubuntu ARM64. All three
+upstream test programs passed. The offline Ubuntu image builder
+verified the executable in its chroot, finalized the ext4 image
+and ran e2fsck. Readback confirmed the daemon, D-Bus activation
+and default power-off configuration.
+
+On the live SM-G955N running 6.18.0-g955n-usb-r100-vpn2, the
+ordinary Ubuntu account activated org.neard on the system bus
+and discovered /org/neard/nfc0. It powered on the adapter,
+started initiator discovery, stopped discovery and powered off.
+The nobody account was denied access. The kernel had already
+passed the same control sequence through NFC generic netlink.
+
+Repeated the full D-Bus sequence after the kernel logged s2idle
+entry, an approximately 23-second interval and RTC wake IRQ 48.
+The boot ID and full BOOT hash matched. USB serial and Wi-Fi
+were available again, and the default PipeWire sink remained
+the MAX98506 bottom speaker. The post-resume log also contained
+the existing Wi-Fi TXCAP warning and one STMFTS status message.
+
+UPower reported wired input online, Qi input offline, and the
+battery at 99 percent and 0 W in the discharging state.
+Physical NFC tag reads and writes, Qi charging and positive
+wired charging current remain unverified.

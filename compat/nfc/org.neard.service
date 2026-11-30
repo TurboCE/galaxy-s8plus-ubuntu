@@ -1,0 +1,5 @@
+[D-BUS Service]
+Name=org.neard
+Exec=/usr/local/libexec/neard -n
+User=root
+SystemdService=g955n-neard.service

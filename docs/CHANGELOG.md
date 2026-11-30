@@ -3395,3 +3395,12 @@ standard udev camera paths for the reviewed camera stack.
 - GNSS network assistance filters stale and unknown NetworkManager
   observations, requests a bounded scan when needed, and checks the
   GNOME location preference again before making a network lookup.
+
+
+## 2026-11-30 — Expose Linux NFC to Ubuntu applications
+
+- Add a reproducible ARM64 neard build and optional mainline image
+  integration. The system D-Bus service starts on demand. The Ubuntu
+  account can control the NFC adapter, which starts powered off.
+- Verified adapter control before and after RTC-woken suspend on the
+  handset. Verified the configuration and binary in an offline ext4 image.

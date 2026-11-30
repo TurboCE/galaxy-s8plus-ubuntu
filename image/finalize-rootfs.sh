@@ -47,6 +47,9 @@ fi
 if [ -f /adapters/camera-source ]; then
   hardware_args+=(--camera-source /adapters/camera-source)
 fi
+if [ -f /adapters/neard ]; then
+  hardware_args+=(--nfc-daemon /adapters/neard)
+fi
 python3 /source/image/stage-ubuntu-hardware.py "${hardware_args[@]}"
 chmod 755 "$R/usr/local/sbin/g955n-hardware"
 chmod 755 "$R/usr/local/sbin/g955n-grow-root"

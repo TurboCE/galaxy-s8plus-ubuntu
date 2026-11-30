@@ -14,6 +14,7 @@ SOURCE = Path(__file__).resolve().parents[1]
 AMBIENT = SOURCE / 'compat/ambient-brightness'
 AUDIO = SOURCE / 'compat/pipewire'
 CAMERA = SOURCE / 'compat/camera'
+NFC = SOURCE / 'compat/nfc'
 GNSS = SOURCE / 'compat/gnss'
 SENSORS = SOURCE / 'compat/sensors'
 SUSPEND = SOURCE / 'compat/suspend'
@@ -357,6 +358,29 @@ def install_camera_source(root, binary):
              Path('..') / service)
 
 
+def install_mainline_nfc(root, daemon):
+    binary = daemon.read_bytes()
+    if not arm64_elf(daemon) or any(tag not in binary for tag in (
+            b'org.neard.Adapter', b'StartPollLoop')):
+        raise ValueError('Expected the AArch64 Linux NFC daemon')
+    with tempfile.TemporaryDirectory(dir=root) as temporary:
+        candidate = Path(temporary) / 'neard'
+        candidate.write_bytes(binary)
+        candidate.chmod(0o755)
+        version = subprocess.check_output(
+            ['chroot', str(root), '/' + str(candidate.relative_to(root)), '--version'], text=True)
+        if version.strip() != '0.20':
+            raise ValueError('Expected the reviewed neard 0.20 release')
+    stage(root, 'usr/local/libexec/neard', binary, 0o755)
+    for name, destination in (
+        ('g955n-neard.service', 'etc/systemd/system/g955n-neard.service'),
+        ('org.neard.service', 'usr/share/dbus-1/system-services/org.neard.service'),
+        ('org.neard.conf', 'etc/dbus-1/system.d/org.neard.conf'),
+        ('neard-main.conf', 'etc/neard/main.conf'),
+    ):
+        stage(root, destination, (NFC / name).read_bytes())
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--rootfs', required=True, type=Path)
@@ -368,6 +392,7 @@ def main():
     parser.add_argument('--mainline-modules', type=Path)
     parser.add_argument('--camera-firmware', type=Path)
     parser.add_argument('--camera-source', type=Path)
+    parser.add_argument('--nfc-daemon', type=Path)
     args = parser.parse_args()
     root = args.rootfs.resolve(strict=True)
     if root == Path('/') or (root / 'etc/hostname').read_text().strip() != 'g955n-ubuntu':
@@ -376,6 +401,8 @@ def main():
         parser.error('--camera-firmware requires --mainline618 and --mainline-modules')
     if args.camera_source and not args.camera_firmware:
         parser.error('--camera-source requires --camera-firmware')
+    if args.nfc_daemon and not args.mainline618:
+        parser.error('--nfc-daemon requires --mainline618')
     if args.mainline618:
         if any((args.sensor_daemon, args.ambient_power_daemon, args.audio_build)):
             parser.error('--mainline618 cannot be combined with downstream adapters')
@@ -388,6 +415,8 @@ def main():
             install_mainline_camera(root, args.mainline_modules.name, args.camera_firmware)
         if args.camera_source:
             install_camera_source(root, args.camera_source)
+        if args.nfc_daemon:
+            install_mainline_nfc(root, args.nfc_daemon)
         return
     if args.mainline_modules:
         parser.error('--mainline-modules requires --mainline618')

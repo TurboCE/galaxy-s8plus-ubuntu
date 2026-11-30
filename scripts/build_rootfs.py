@@ -29,10 +29,18 @@ def main():
                         help='Stage dual camera support using the phone’s verified C3 firmware')
     parser.add_argument('--camera-source', type=Path,
                         help='Stage the AArch64 PipeWire camera source built from this repository')
+    parser.add_argument('--nfc-daemon', type=Path,
+                        help='Stage the reviewed AArch64 Linux NFC daemon')
     args = parser.parse_args()
     if args.mainline618 and any((args.sensor_daemon, args.ambient_power_daemon,
                                 args.audio_build)):
         parser.error('--mainline618 uses the stock Ubuntu hardware services')
+    if args.nfc_daemon:
+        if not args.mainline618:
+            parser.error('--nfc-daemon requires --mainline618')
+        args.nfc_daemon = args.nfc_daemon.resolve(strict=True)
+        if not args.nfc_daemon.is_file():
+            parser.error('--nfc-daemon must name a built NFC daemon')
     if args.mainline_modules and not args.mainline618:
         parser.error('--mainline-modules requires --mainline618')
     if args.camera_firmware:
@@ -76,6 +84,8 @@ def main():
               '-v', args.volume + ':/work', '-v', str(output) + ':/outputs']
     if args.camera_firmware:
         common += ['-e', 'G955N_ROOTFS_CAMERA=1']
+    if args.nfc_daemon:
+        common += ['-e', 'G955N_ROOTFS_NFC=1']
     subprocess.run(['docker', 'volume', 'create', args.volume], check=True, stdout=subprocess.DEVNULL)
     if not args.finalize_only:
         for name in ('firmware', 'wifi'):
@@ -100,6 +110,8 @@ def main():
         hardware_mounts += ['-v', f'{args.camera_firmware}:/adapters/camera-firmware:ro']
     if args.camera_source:
         hardware_mounts += ['-v', f'{args.camera_source}:/adapters/camera-source:ro']
+    if args.nfc_daemon:
+        hardware_mounts += ['-v', f'{args.nfc_daemon}:/adapters/neard:ro']
     subprocess.run([*common, '--network', 'none',
                     '-v', str(inputs) + ':/inputs:ro',
                     '-v', str(ROOT / 'image') + ':/source/image:ro',

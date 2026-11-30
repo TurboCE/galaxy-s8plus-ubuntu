@@ -15,6 +15,29 @@ spec.loader.exec_module(hardware)
 
 
 class MainlineRootfsTests(unittest.TestCase):
+    def test_nfc_dbus_activation_checks_the_daemon_release(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory).resolve()
+            root = base / 'rootfs'
+            root.mkdir()
+            candidate = base / 'neard'
+            candidate.write_bytes(b'org.neard.Adapter\0StartPollLoop\0')
+            exported = root / 'usr/share/dbus-1/system-services/org.neard.service'
+            with patch.object(hardware, 'arm64_elf', return_value=True), \
+                 patch.object(hardware.subprocess, 'check_output', return_value='0.19\n'):
+                with self.assertRaisesRegex(ValueError, 'reviewed neard 0.20'):
+                    hardware.install_mainline_nfc(root, candidate)
+            self.assertFalse(exported.exists())
+            self.assertFalse((root / 'usr/local/libexec/neard').exists())
+            with patch.object(hardware, 'arm64_elf', return_value=True), \
+                 patch.object(hardware.subprocess, 'check_output', return_value='0.20\n'):
+                hardware.install_mainline_nfc(root, candidate)
+                hardware.install_mainline_nfc(root, candidate)
+            self.assertIn('SystemdService=g955n-neard.service', exported.read_text())
+            self.assertIn('DefaultPowered = false', (root / 'etc/neard/main.conf').read_text())
+            self.assertIn('ConstantPoll = false', (root / 'etc/neard/main.conf').read_text())
+            self.assertFalse((root / 'etc/systemd/system/multi-user.target.wants/g955n-neard.service').exists())
+
     def test_mainline_gnss_stages_the_matching_socket_and_geoclue_profile(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()

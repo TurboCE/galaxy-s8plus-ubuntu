@@ -1,0 +1,13 @@
+[Unit]
+Description=NFC daemon for the SM-G955N
+ConditionPathExists=/sys/class/nfc/nfc0
+
+[Service]
+Type=dbus
+BusName=org.neard
+ExecStart=/usr/local/libexec/neard -n
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_NFC

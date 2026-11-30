@@ -38,6 +38,9 @@ if [ "${G955N_ROOTFS_CAMERA:-0}" = 1 ]; then
   extra_packages+=(gstreamer1.0-tools gstreamer1.0-plugins-base
                    gstreamer1.0-plugins-good gstreamer1.0-plugins-bad)
 fi
+if [ "${G955N_ROOTFS_NFC:-0}" = 1 ]; then
+  extra_packages+=(libdbus-1-3 libglib2.0-0t64 libnl-3-200 libnl-genl-3-200)
+fi
 chroot "$R" /usr/bin/env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
   systemd-sysv systemd-timesyncd udev dbus openssh-server sudo busybox-static iproute2 iputils-ping \
   network-manager wpasupplicant wireless-regdb iw bluez modemmanager geoclue-2.0 gpsd gpsd-clients \

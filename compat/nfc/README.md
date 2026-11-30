@@ -50,3 +50,26 @@ The provider verifies the stock LDO39 voltage selector before
 registration and changes only its enable-mode bits. Older DTBs
 without the VDDIO supplies still bind, using their inherited rail
 state.
+
+## Linux NFC applications on Ubuntu 24.04
+
+The optional neard backend exposes the controller through the upstream
+`org.neard` system D-Bus API. Ubuntu 24.04 on the handset did not have a
+neard package candidate. Build the pinned [upstream v0.20 release](https://github.com/linux-nfc/neard/tree/7118668bc92fe15a8ff5e4067abd5e1622524f03)
+on ARM64 Ubuntu 24.04 using `compat/nfc/build-neard.sh SOURCE OUTPUT`. The build requires
+Git, Autoconf, Autoconf Archive, Automake, Libtool, GNU Make, pkg-config, the C toolchain
+and the development packages for GLib, D-Bus, libnl-3 and libnl-genl-3.
+
+Pass the resulting binary to `scripts/build_rootfs.py` with
+`--mainline618 --nfc-daemon OUTPUT` and the matching kernel module set.
+A fresh build installs the runtime libraries from Ubuntu. Finalizing an
+existing build requires those libraries to be present. The builder checks
+the ARM64 binary and release in the image. D-Bus
+starts the daemon on demand. The `ubuntu` desktop user can manage the
+adapter through the standard API. Adapter power and repeated polling
+are disabled at startup. Clients request initiator polling when needed
+and stop polling before releasing the adapter.
+
+This build enables the NFC Forum tag plugins. Peer-to-peer and
+embedded Secure Element operation require separate integration and
+qualification.
