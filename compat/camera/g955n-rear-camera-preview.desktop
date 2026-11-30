@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Rear Camera
+Name[ko]=후면 카메라
+Exec=/usr/local/bin/g955n-camera-preview rear
+TryExec=/usr/local/bin/g955n-camera-preview
+Icon=camera-web
+Terminal=false
+Categories=AudioVideo;Video;

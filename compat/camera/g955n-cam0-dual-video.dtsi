@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: GPL-2.0-only
+
+#include "g955n-csis1-video.dtsi"
+#include "g955n-csis0-video.dtsi"
+
+/* Both receivers share a single DMA device and take turns capturing. */
+&{/soc@0} {
+	cam0_dma: camera-dma {
+		compatible = "samsung,sm-g955n-cam0-dma";
+		iommus = <&{/soc@0/iommu@12d10000}>;
+	};
+};
+
+&{/soc@0/csis@12ca0000} {
+	/delete-property/ iommus;
+	samsung,cam0-dma = <&cam0_dma>;
+};
+
+&{/soc@0/csis@12cb0000} {
+	/delete-property/ iommus;
+	samsung,cam0-dma = <&cam0_dma>;
+	status = "okay";
+};

@@ -3302,3 +3302,9 @@ repeated MMIO conflict in the recovery boot log. The build is opt-in via
 Added an opt-in rear V4L2 topology for the S5K2L2 and CSIS0,
 with the C3 firmware lifecycle tied to the video stream.
 The rear trial has one CAM0 IOMMU owner.
+
+## 2026-11-30 — Share CAM0 between the front and rear cameras
+
+Use a dedicated CAM0 DMA device for both V4L2 receivers and
+allow one capture stream at a time. Add a rear-camera launcher
+using the same standard Wayland preview path as the front camera.

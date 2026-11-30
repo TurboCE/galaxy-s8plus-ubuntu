@@ -358,3 +358,18 @@ mode, the rear pipeline exposes one capture format, 2016×1512 BG10,
 with a 4032-byte row stride. The sensor powers up, verifies the C3
 firmware, and starts streaming when buffers are queued. STREAMOFF
 stops both devices and releases the rear rails.
+
+### Front and rear cameras on one boot
+
+Include `g955n-cam0-dual-video.dtsi` with the rear sensor, C3 SPI,
+and rear I²C fragments to register both video devices. The dedicated
+`camera-dma` node is the sole CAM0 IOMMU client, and both receivers
+use its DMA device. An active stream holds CAM0 until STREAMOFF or
+close. Another stream start returns `EBUSY` so it can be retried
+when the first camera stops.
+
+Use the rear camera's DT modalias to load the S5K2L2 module, and
+load the common receiver in video mode as for the front camera.
+The front and rear launchers use V4L2 and GStreamer Bayer conversion.
+The launchers select by receiver name because `/dev/videoN` numbers
+depend on probe order.

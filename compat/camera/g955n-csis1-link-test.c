@@ -4,6 +4,7 @@
  * Register offsets, D-PHY settings and mode from Samsung FIMC-IS sources.
  */
 #include <dt-bindings/clock/samsung,exynos8895.h>
+#include <linux/atomic.h>
 #include <linux/bitfield.h>
 #include <linux/clk.h>
 #include <linux/delay.h>
@@ -1066,6 +1067,9 @@ put:
 }
 
 #ifdef G955N_CSIS1_MEDIA
+/* CSIS0 and CSIS1 use the same CAM0 clocks, reset register and DMA aperture. */
+static atomic_t cam0_video_claim = ATOMIC_INIT(0);
+
 struct csis_video {
 	struct v4l2_device v4l2;
 	struct v4l2_async_notifier notifier;
@@ -1073,6 +1077,7 @@ struct csis_video {
 	struct mutex sensor_lock;
 	struct video_device *video;
 	struct v4l2_subdev *sensor;
+	struct device *dma_dev;
 	u32 sensor_pad;
 	bool rear;
 };
@@ -1138,11 +1143,14 @@ static ssize_t g955n_csis1_video_read(struct file *file, char __user *buf,
 	ret = -ENODEV;
 	if (!camera->sensor || camera->video != video_devdata(file))
 		goto unlock;
-	frame.request.dev = camera->v4l2.dev;
+	ret = -EBUSY;
+	if (atomic_cmpxchg_acquire(&cam0_video_claim, 0, 1))
+		goto unlock;
+	frame.request.dev = camera->dma_dev;
 	frame.request.pixels = kvzalloc(bytes, GFP_KERNEL);
 	if (!frame.request.pixels) {
 		ret = -ENOMEM;
-		goto unlock;
+		goto release_claim;
 	}
 	ret = g955n_csis1_run(&frame.request);
 	if (!ret) {
@@ -1152,6 +1160,8 @@ static ssize_t g955n_csis1_video_read(struct file *file, char __user *buf,
 			ret = bytes;
 	}
 	kvfree_sensitive(frame.request.pixels, bytes);
+release_claim:
+	atomic_set_release(&cam0_video_claim, 0);
 unlock:
 	mutex_unlock(&camera->lock);
 	return ret;
@@ -1257,7 +1267,7 @@ static void g955n_csis1_capture_work(struct work_struct *work)
 
 	mutex_lock(&camera->sensor_lock);
 	if (camera->sensor) {
-		frame.request.dev = camera->v4l2.dev;
+		frame.request.dev = camera->dma_dev;
 		ret = g955n_csis1_run(&frame.request);
 	}
 	mutex_unlock(&camera->sensor_lock);
@@ -1273,7 +1283,15 @@ static void g955n_csis1_capture_work(struct work_struct *work)
 static int g955n_csis1_start_streaming(struct vb2_queue *q, unsigned int count)
 {
 	struct csis_stream *stream = vb2_get_drv_priv(q);
+	struct csis_video_buffer *buf, *next;
 
+	if (atomic_cmpxchg_acquire(&cam0_video_claim, 0, 1)) {
+		list_for_each_entry_safe(buf, next, &stream->pending, entry) {
+			list_del(&buf->entry);
+			vb2_buffer_done(&buf->vbuf.vb2_buf, VB2_BUF_STATE_QUEUED);
+		}
+		return -EBUSY;
+	}
 	spin_lock(&stream->lock);
 	stream->sequence = 0;
 	stream->running = true;
@@ -1295,6 +1313,7 @@ static void g955n_csis1_stop_streaming(struct vb2_queue *q)
 		list_del(&buf->entry);
 		vb2_buffer_done(&buf->vbuf.vb2_buf, VB2_BUF_STATE_ERROR);
 	}
+	atomic_set_release(&cam0_video_claim, 0);
 }
 
 static const struct vb2_ops g955n_csis1_queue_ops = {
@@ -1524,7 +1543,38 @@ static void g955n_csis1_video_release(struct v4l2_device *v4l2)
 
 	mutex_destroy(&camera->lock);
 	mutex_destroy(&camera->sensor_lock);
+	put_device(camera->dma_dev);
 	kfree(camera);
+}
+
+static struct device *g955n_camera_dma_device(struct device *dev)
+{
+	struct platform_device *owner;
+	struct device_node *node;
+	int ret;
+
+	if (!of_property_present(dev->of_node, "samsung,cam0-dma")) {
+		ret = dma_set_mask_and_coherent(dev, DMA_BIT_MASK(32));
+		return ret ? ERR_PTR(ret) : get_device(dev);
+	}
+	node = of_parse_phandle(dev->of_node, "samsung,cam0-dma", 0);
+	if (!node)
+		return ERR_PTR(-EINVAL);
+	if (of_property_present(dev->of_node, "iommus") ||
+	    !of_device_is_compatible(node, "samsung,sm-g955n-cam0-dma") ||
+	    !of_device_is_available(node)) {
+		of_node_put(node);
+		return ERR_PTR(-EINVAL);
+	}
+	owner = of_find_device_by_node(node);
+	of_node_put(node);
+	if (!owner)
+		return ERR_PTR(-EPROBE_DEFER);
+	if (!device_link_add(dev, &owner->dev, DL_FLAG_AUTOREMOVE_CONSUMER)) {
+		put_device(&owner->dev);
+		return ERR_PTR(-EPROBE_DEFER);
+	}
+	return &owner->dev;
 }
 
 static int g955n_csis1_video_probe(struct platform_device *pdev)
@@ -1533,13 +1583,11 @@ static int g955n_csis1_video_probe(struct platform_device *pdev)
 	struct v4l2_async_connection *asc;
 	struct fwnode_handle *endpoint;
 	struct csis_video *camera;
+	struct device *dma_dev;
 	int ret;
 
 	if (!of_machine_is_compatible("samsung,dream2lteks"))
 		return -ENODEV;
-	ret = dma_set_mask_and_coherent(dev, DMA_BIT_MASK(32));
-	if (ret)
-		return ret;
 	endpoint = fwnode_graph_get_next_endpoint(dev_fwnode(dev), NULL);
 	if (!endpoint)
 		return -ENODEV;
@@ -1548,6 +1596,13 @@ static int g955n_csis1_video_probe(struct platform_device *pdev)
 		fwnode_handle_put(endpoint);
 		return -ENOMEM;
 	}
+	dma_dev = g955n_camera_dma_device(dev);
+	if (IS_ERR(dma_dev)) {
+		fwnode_handle_put(endpoint);
+		kfree(camera);
+		return PTR_ERR(dma_dev);
+	}
+	camera->dma_dev = dma_dev;
 	camera->rear = of_device_is_compatible(dev->of_node, "samsung,sm-g955n-csis0");
 	mutex_init(&camera->lock);
 	mutex_init(&camera->sensor_lock);
@@ -1598,6 +1653,38 @@ static struct platform_driver g955n_csis1_video_driver = {
 		.of_match_table = g955n_csis1_video_match,
 	},
 };
+
+static int g955n_cam0_dma_probe(struct platform_device *pdev)
+{
+	struct device *dev = &pdev->dev;
+	struct iommu_domain *domain;
+
+	if (!of_machine_is_compatible("samsung,dream2lteks"))
+		return -ENODEV;
+	domain = iommu_get_domain_for_dev(dev);
+	if (!domain || !iommu_is_dma_domain(domain))
+		return -ENODEV;
+	return dma_set_mask_and_coherent(dev, DMA_BIT_MASK(32));
+}
+
+static const struct of_device_id g955n_cam0_dma_match[] = {
+	{ .compatible = "samsung,sm-g955n-cam0-dma" },
+	{ }
+};
+
+static struct platform_driver g955n_cam0_dma_driver = {
+	.probe = g955n_cam0_dma_probe,
+	.driver = {
+		.name = "g955n-cam0-dma",
+		.of_match_table = g955n_cam0_dma_match,
+		.suppress_bind_attrs = true,
+	},
+};
+
+static struct platform_driver * const g955n_camera_drivers[] = {
+	&g955n_cam0_dma_driver,
+	&g955n_csis1_video_driver,
+};
 #endif
 
 static int __init g955n_csis1_link_test(void)
@@ -1611,7 +1698,8 @@ static int __init g955n_csis1_link_test(void)
 	if (video) {
 		if (modes)
 			return -EINVAL;
-		return platform_driver_register(&g955n_csis1_video_driver);
+		return platform_register_drivers(g955n_camera_drivers,
+						 ARRAY_SIZE(g955n_camera_drivers));
 	}
 #endif
 	if (modes > 1 || (clock_register && !g955n_csis1_has_clock_register(clock_register)))
@@ -1646,7 +1734,8 @@ static int __init g955n_csis1_link_test(void)
 static void __exit g955n_csis1_exit(void)
 {
 	if (video)
-		platform_driver_unregister(&g955n_csis1_video_driver);
+		platform_unregister_drivers(g955n_camera_drivers,
+					    ARRAY_SIZE(g955n_camera_drivers));
 }
 module_exit(g955n_csis1_exit);
 #endif

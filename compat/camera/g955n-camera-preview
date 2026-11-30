@@ -1,13 +1,19 @@
 #!/bin/sh
 set -eu
 
+case "${1:-front}" in
+    front) receiver='SM-G955N CSIS1'; width=1632; height=922 ;;
+    rear) receiver='SM-G955N CSIS0'; width=2016; height=1512 ;;
+    *) printf '%s\n' 'Usage: g955n-camera-preview [front|rear]' >&2; exit 2 ;;
+esac
+
 for node in /sys/class/video4linux/video*; do
     [ -r "$node/name" ] || continue
-    [ "$(cat "$node/name")" = 'SM-G955N CSIS1' ] || continue
+    [ "$(cat "$node/name")" = "$receiver" ] || continue
     exec gst-launch-1.0 -q v4l2src device="/dev/${node##*/}" io-mode=mmap \
-        ! video/x-bayer,format=bggr10le,width=1632,height=922 \
+        ! "video/x-bayer,format=bggr10le,width=$width,height=$height" \
         ! bayer2rgb ! videoconvert ! waylandsink sync=false
 done
 
-printf '%s\n' 'SM-G955N front camera is unavailable.' >&2
+printf '%s is unavailable.\n' "$receiver" >&2
 exit 1

@@ -8740,3 +8740,34 @@ The trial returned to TWRP automatically and restored the
 original Ubuntu BOOT with matching full-partition readback.
 This validates the rear-only kernel path. A shared front/rear
 Ubuntu topology and rear desktop applications are pending.
+
+## 2026-11-30 — Front/rear V4L2 sharing
+
+The ARM64 receiver module built with W=1. The read-only
+6.18 SM-G955N trial enumerated both receivers with exactly
+one CAM0 IOMMU client. Captured front, rear, then front again,
+in two batches of 18 frames per selection. Every conflicting
+STREAMON returned EBUSY. All 108 buffers had valid sequences,
+sizes and varying 10-bit samples. The rear ran at 6.9–7.1 fps
+and the front at 8.5–8.7 fps, including stream startup and
+sample checks. No camera DMA, IOMMU or kernel fault was
+reported in the capture log.
+
+Automatic TWRP return restored the full working BOOT hash.
+The first rear-only restore also passed two 18-frame front
+sequences on Ubuntu with GDM, Wi-Fi and the bottom speaker
+route available.
+
+Prepared a separate desktop candidate using the same kernel.
+Its DT preserves the original boot arguments and the DECON,
+USB and GPIO key nodes. The isolated trial used GCC built-in
+macros while preprocessing the DTS, which changed Linux GPIO
+key properties into invalid names. The desktop DT was built
+with -undef and compared against the original key properties.
+
+Staged the matching video and SPI modules, local C3 firmware,
+and launchers in Ubuntu with a rollback copy of replaced files.
+The device did not re-enumerate on the subsequent recovery
+request, so the desktop candidate was not written to BOOT.
+Both cameras in GNOME and the desktop reboot and suspend tests
+remain to be verified.
