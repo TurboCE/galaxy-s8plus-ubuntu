@@ -287,11 +287,43 @@ rear ROM header and the C3 firmware CRC for the S5K3H1 pairing.
 The ROM check runs after the sensor rails shut down. It reads
 the flash through SPI0 and reports the validated range.
 
+Include `g955n-c3-spi-readback.dtsi` in the isolated cold probe
+to add the companion SPI1 endpoint. The existing companion
+readback flag then checks the chip ID on SPI1 after I²C readback
+and before releasing the rails. SPI1 uses the stock GPC3-5 chip
+select and 1 MHz for the diagnostic.
+
+For the SRAM test, build the rear module with
+`KCFLAGS=-DG955N_C3_SRAM`, include `firmware_class` if the loader is
+modular, and put the verified stock `companion_fw_2l2_3h1.bin` in
+`/lib/firmware/samsung/` within the private initramfs. Use
+`g955n.rear_camera_companion=1` and
+`g955n.rear_camera_companion_fw=1` with the read-only cold probe.
+Leave the sensor stream and receiver link flags off. The test
+uploads to volatile SRAM and compares the chip's checksum with
+the firmware trailer before powering down. Adding
+`g955n.rear_camera_companion_start=1` also requests the stock
+ARM start sequence after a matching SRAM checksum. The
+diagnostic looks for a firmware signature on SPI1 and
+confirms that the stream is still disabled over control I²C.
+
+The combined link trial adds `g955n.rear_camera_link=1` and
+`g955n.rear_camera_companion_link=1` to the ARM start test.
+Build the rear module with both `G955N_C3_SRAM` and
+`G955N_S5K2L2_SETFILE`. The CSIS0 observer stays armed while
+the firmware loads. The trial uses Samsung's no-M2M-calibration
+branch and rear mode 7, starts the companion before the
+sensor, and stops both before dropping the rails. It checks
+packet reception, with DMA disabled for all virtual channels.
+On the tested phone `g955n.rear_camera_double_cam_bus=1`
+selects 266.5 MHz for the reception window. Six consecutive
+frames were received without receiver errors at this setting.
+
 Cross-check those board assignments against the Samsung
 `exynos8895-dream2lte_common.dtsi` and
 `fimc-is-device-module-2l2.c` before enabling sensor power.
 Keep a single CAM0 IOMMU owner. Boot testing previously identified
 a kernel fault when two separate camera consumers claimed that
 System MMU. Rear sensor identification and frame generation
-have passed. CSIS0 reception, image capture and autofocus
-remain open.
+and CSIS0 packet reception have passed. Pixel capture and
+autofocus remain open.

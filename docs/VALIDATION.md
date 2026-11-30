@@ -8620,3 +8620,44 @@ Both read-only BOOT trials returned automatically to TWRP.
 Restored the full preceding Ubuntu BOOT, verified its hash
 and confirmed two 18-frame front-camera V4L2 MMAP runs, GDM
 and Wi-Fi on the restored Ubuntu system.
+
+
+## 2026-11-30 — C3 SPI1, SRAM, firmware start and CSIS0 packets
+
+The stock GPC3-5 SPI1 endpoint reported 0x73c3 at 1 MHz,
+matching the companion ID read over I2C. The SRAM test initially
+could not resolve the firmware loader symbols. The initramfs
+now loads firmware_class when modular, and an ordinary sensor
+probe can still build without depending on the firmware loader.
+
+The 73C3 received all 228944 stock firmware bytes. Its pre-start
+hardware CRC for the payload was 0xca772198, matching the trailer.
+One trial stopped at the stream guard because SPI1 reported a
+different state from I2C. The revised driver reads stream
+control over I2C as Samsung does, keeping SPI1 for SRAM, CRC
+and the boot signature. The ARM remap and start sequence changed
+the signature from 0x00a0 to 0x10a1. I2C reported streaming off.
+
+In the joint trial the companion entered and left stream mode
+as requested, the S5K2L2 counter advanced eight times, and
+CSIS0 saw both frame-start and frame-end with DMA off. The
+receiver reported two frames and status 0x18, which Samsung
+decodes as overflow and wrong configuration. This confirms
+packets reach CSIS0 through the active 73C3.
+
+Programming the stock VC1 RAW10 and VC2 USER mappings,
+including the eight USER rows in the Korean Dream2 mode,
+removed the wrong-configuration status. Two more frame
+boundaries arrived with only RX overflow (0x10) reported.
+
+Raising the diagnostic CAM bus rate to 266.5 MHz removed RX
+overflow in its first reception window. The same log showed a
+second init after the first observer exited, during sensor
+streaming, and reported ECC there. Keeping the completed observer
+loaded until recovery removed that second arm. The repeat
+received six frames with frame-start, frame-end, zero receiver
+errors and every DMA channel disabled. CAM clocks returned to
+33.3125 MHz. The sensor reached standby, the companion reported
+stream off and the supply snapshot showed its rails disabled.
+This qualifies packet reception. Pixel DMA and a rear V4L2
+device remain outside these trials.

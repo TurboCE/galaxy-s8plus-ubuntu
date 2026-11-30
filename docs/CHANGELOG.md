@@ -3271,3 +3271,12 @@ repeated MMIO conflict in the recovery boot log. The build is opt-in via
 - Confirmed that the rear ROM has no LY firmware range. Matched
   the correct C3 binary and its internal CRC to the stock system
   image for use in the subsequent SPI1 bring-up.
+
+
+## 2026-11-30 — Start C3 firmware and observe rear CSI packets
+
+- Added the isolated SPI1 endpoint and verified the companion ID.
+- Uploaded the stock firmware to volatile SRAM, checked the
+  chip's checksum and verified its firmware-start signature.
+- Added bounded rear sensor and companion streaming with DMA
+  disabled and stock virtual-channel configuration.

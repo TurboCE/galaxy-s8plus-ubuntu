@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /* Cold S5K2L2 sensor identification on the SM-G955N. */
 #include <linux/clk.h>
+#include <linux/crc32.h>
 #include <linux/delay.h>
+#include <linux/firmware.h>
 #include <linux/gpio/consumer.h>
 #include <linux/i2c.h>
 #include <linux/module.h>
@@ -9,6 +11,8 @@
 #include <linux/pinctrl/consumer.h>
 #include <linux/regulator/consumer.h>
 #include <linux/slab.h>
+#include <linux/spi/spi.h>
+#include <linux/unaligned.h>
 
 static bool stream_probe;
 module_param(stream_probe, bool, 0400);
@@ -16,6 +20,24 @@ MODULE_PARM_DESC(stream_probe, "Test the stock 2016x1512 frame counter after ID"
 static bool companion_readback;
 module_param(companion_readback, bool, 0400);
 MODULE_PARM_DESC(companion_readback, "Read the rear 73C3 ID and stream status");
+static bool companion_fw_check;
+module_param(companion_fw_check, bool, 0400);
+MODULE_PARM_DESC(companion_fw_check, "Verify stock firmware in 73C3 SRAM without starting it");
+static bool companion_fw_start;
+module_param(companion_fw_start, bool, 0400);
+MODULE_PARM_DESC(companion_fw_start, "Start verified 73C3 firmware");
+static bool companion_link_probe;
+module_param(companion_link_probe, bool, 0400);
+MODULE_PARM_DESC(companion_link_probe, "Test the rear sensor stream through 73C3");
+
+
+#define C3_FIRMWARE "samsung/companion_fw_2l2_3h1.bin"
+#define C3_FIRMWARE_BYTES 228944
+#define C3_SPI_PACKET_BYTES 32
+#define C3_CRC_ENABLE 0x6c00
+#define C3_CRC_RESULT 0x6c0c
+#define C3_CRC_DONE 0x6c14
+
 
 
 #ifdef G955N_S5K2L2_SETFILE
@@ -66,7 +88,26 @@ static int g955n_rear_frame_count(struct i2c_client *client, u8 *count)
 	return ret < 0 ? ret : (ret == ARRAY_SIZE(msgs) ? 0 : -EIO);
 }
 
-static int g955n_rear_test_stream(struct i2c_client *client)
+static int g955n_rear_companion_read(struct i2c_client *client, u16 reg, u16 *value);
+
+static int g955n_rear_companion_stream(struct i2c_client *companion, bool enable)
+{
+	const u8 command[] = { 0x68, 0x00, 0x00, enable };
+	u16 state;
+	int ret;
+
+	ret = g955n_rear_write(companion, command, sizeof(command));
+	if (ret)
+		return ret;
+	ret = g955n_rear_companion_read(companion, 0x6800, &state);
+	if (ret)
+		return ret;
+
+	dev_info(&companion->dev, "rear companion stream control=%04x expected=%u\n", state, enable);
+	return state == enable ? 0 : -EIO;
+}
+
+static int g955n_rear_test_stream(struct i2c_client *client, struct i2c_client *companion)
 {
 	static const u8 start[] = { 0x01, 0x00, 0x01, 0x03 };
 	static const u8 stop[] = { 0x01, 0x00, 0x00 };
@@ -81,6 +122,17 @@ static int g955n_rear_test_stream(struct i2c_client *client)
 	if (ret)
 		return ret;
 
+	if (companion) {
+		/* Samsung's companion mode 7 is 2016x1512 at 30 fps. */
+		const u8 mode[] = { 0x00, 0x42, 0x00, 0x07 };
+
+		ret = g955n_rear_write(companion, mode, sizeof(mode));
+		if (!ret)
+			ret = g955n_rear_companion_stream(companion, true);
+		if (ret)
+			goto stop_companion;
+		usleep_range(8000, 8500);
+	}
 	ret = g955n_rear_write(client, start, sizeof(start));
 	if (!ret) {
 		ret = -ETIMEDOUT;
@@ -117,11 +169,17 @@ static int g955n_rear_test_stream(struct i2c_client *client)
 	}
 	if (off)
 		dev_err(&client->dev, "rear sensor standby not confirmed: %d\n", off);
-	if (ret || off)
-		return ret ?: off;
-	dev_info(&client->dev, "rear 2016x1512 frame counter advanced %u times and returned to standby\n",
-		 changes);
-	return 0;
+	ret = ret ?: off;
+	if (!ret)
+		dev_info(&client->dev, "rear 2016x1512 frame counter advanced %u times and returned to standby\n",
+			 changes);
+
+stop_companion:
+	if (companion) {
+		off = g955n_rear_companion_stream(companion, false);
+		ret = ret ?: off;
+	}
+	return ret;
 }
 #endif
 
@@ -261,6 +319,8 @@ static int g955n_rear_companion_read(struct i2c_client *client, u16 reg, u16 *va
 	return 0;
 }
 
+static int g955n_c3_check(struct device *sensor, struct i2c_client *companion);
+
 /* The stock preprocessor driver reads these registers over control I²C. */
 static int g955n_rear_companion_status(struct i2c_client *sensor)
 {
@@ -283,7 +343,220 @@ static int g955n_rear_companion_status(struct i2c_client *sensor)
 		if (!ret)
 			dev_info(&sensor->dev, "rear companion stream control=%04x\n", stream);
 	}
+	if (!ret && companion_fw_check && stream)
+		ret = -EBUSY;
+	if (!ret)
+		ret = g955n_c3_check(&sensor->dev, companion);
+#ifdef G955N_S5K2L2_SETFILE
+	if (!ret && companion_link_probe)
+		ret = g955n_rear_test_stream(sensor, companion);
+#endif
 	i2c_unregister_device(companion);
+	return ret;
+}
+
+/* Stock C3 SPI1 register read uses a command followed by a two-byte reply. */
+static int g955n_c3_spi_read(struct spi_device *spi, u16 address, u16 *value)
+{
+	const u8 command[] = { 0x03, address >> 8, address, 0xff };
+	u8 reply[2];
+	int ret;
+
+	ret = spi_write_then_read(spi, command, sizeof(command), reply, sizeof(reply));
+	if (!ret)
+		*value = get_unaligned_be16(reply);
+	return ret;
+}
+
+#ifdef G955N_C3_SRAM
+static int g955n_c3_spi_write(struct spi_device *spi, u8 *packet, u16 address, u16 value)
+{
+	packet[0] = 0x02;
+	put_unaligned_be16(address, packet + 1);
+	put_unaligned_be16(value, packet + 3);
+	return spi_write(spi, packet, 5);
+}
+
+static int g955n_c3_sram_crc(struct spi_device *spi, u8 *packet, u32 size, u32 *crc)
+{
+	/* Seed zero, start at offset zero in companion SRAM, then set length. */
+	const struct {
+		u16 address;
+		u16 value;
+	} registers[] = {
+		{ 0x6c0c, 0 }, { 0x6c0e, 0 }, { 0x6c04, 0 }, { 0x6c06, 0 },
+		{ 0x6c08, size }, { 0x6c0a, size >> 16 }, { C3_CRC_ENABLE, 1 },
+	};
+	u16 done, low, high;
+	unsigned int i;
+	int ret, stop;
+
+	for (i = 0; i < ARRAY_SIZE(registers); i++) {
+		ret = g955n_c3_spi_write(spi, packet, registers[i].address, registers[i].value);
+		if (ret)
+			return ret;
+	}
+
+	for (i = 0; i < 1000; i++) {
+		ret = g955n_c3_spi_read(spi, C3_CRC_DONE, &done);
+		if (ret || done == 1)
+			break;
+		usleep_range(1000, 1500);
+	}
+	stop = g955n_c3_spi_write(spi, packet, C3_CRC_ENABLE, 0);
+	if (ret || stop)
+		return ret ?: stop;
+	if (i == 1000)
+		return -ETIMEDOUT;
+	ret = g955n_c3_spi_read(spi, C3_CRC_RESULT, &low);
+	if (!ret)
+		ret = g955n_c3_spi_read(spi, C3_CRC_RESULT + 2, &high);
+	if (!ret)
+		*crc = (u32)high << 16 | low;
+	return ret;
+}
+
+static int g955n_c3_start_firmware(struct spi_device *spi, struct i2c_client *companion,
+				 u8 *packet)
+{
+	u16 before, version, stream;
+	unsigned int attempt;
+	int ret;
+
+	ret = g955n_c3_spi_read(spi, 0x0002, &before);
+	if (ret)
+		return ret;
+
+	/* Samsung remaps the loaded SRAM before releasing the companion ARM. */
+	ret = g955n_c3_spi_write(spi, packet, 0x6048, 1);
+	if (!ret)
+		ret = g955n_c3_spi_write(spi, packet, 0x6014, 1);
+	if (ret)
+		return ret;
+
+	for (attempt = 0; attempt < 20; attempt++) {
+		usleep_range(1000, 1500);
+		ret = g955n_c3_spi_read(spi, 0x0002, &version);
+		if (ret)
+			return ret;
+		if (version == 0x10a0 || version == 0x10a1)
+			break;
+	}
+	ret = g955n_rear_companion_read(companion, 0x6800, &stream);
+	if (ret)
+		return ret;
+	dev_info(&spi->dev, "rear companion ARM Go: version=%04x->%04x stream=%04x\n",
+		 before, version, stream);
+	return !stream && attempt < 20 ? 0 : -EIO;
+}
+
+static int g955n_c3_verify_firmware(struct spi_device *spi, struct i2c_client *companion)
+{
+	const struct firmware *firmware;
+	u32 length, expected, actual;
+	size_t offset;
+	u8 *packet;
+	int ret;
+
+	ret = request_firmware_direct(&firmware, C3_FIRMWARE, &spi->dev);
+	if (ret)
+		return ret;
+	ret = -EBADMSG;
+	if (firmware->size != C3_FIRMWARE_BYTES ||
+	    memcmp(firmware->data + firmware->size - 16, "F12LLKI0122", 11))
+		goto release;
+	length = firmware->size - sizeof(u32);
+	expected = get_unaligned_le32(firmware->data + length);
+	if ((crc32_le(~0U, firmware->data, length) ^ ~0U) != expected)
+		goto release;
+
+	packet = kmalloc(C3_SPI_PACKET_BYTES, GFP_KERNEL);
+	if (!packet) {
+		ret = -ENOMEM;
+		goto release;
+	}
+
+	/* Samsung's download mode and the SRAM write port at 0x00080000. */
+	ret = g955n_c3_spi_write(spi, packet, 0x0008, 1);
+	if (ret)
+		goto free;
+	usleep_range(1000, 1500);
+	ret = g955n_c3_spi_write(spi, packet, 0x6428, 0x0008);
+	if (!ret)
+		ret = g955n_c3_spi_write(spi, packet, 0x642a, 0);
+	if (ret)
+		goto free;
+	for (offset = 0; offset < firmware->size;) {
+		size_t count = min_t(size_t, firmware->size - offset, C3_SPI_PACKET_BYTES - 3);
+
+		packet[0] = 0x02;
+		put_unaligned_be16(0x6f12, packet + 1);
+		memcpy(packet + 3, firmware->data + offset, count);
+		ret = spi_write(spi, packet, count + 3);
+		if (ret)
+			goto free;
+		offset += count;
+	}
+	dev_info(&spi->dev, "rear companion uploaded %zu bytes to SRAM\n", offset);
+	ret = g955n_c3_sram_crc(spi, packet, length, &actual);
+	if (!ret) {
+		dev_info(&spi->dev, "rear companion SRAM CRC=%08x expected=%08x\n",
+			 actual, expected);
+		if (actual != expected)
+			ret = -EBADMSG;
+	}
+	if (!ret && companion_fw_start)
+		ret = g955n_c3_start_firmware(spi, companion, packet);
+	if (!ret && companion_link_probe) {
+		/* Use Samsung's no-M2M-calibration branch for packet observation. */
+		ret = g955n_c3_spi_write(spi, packet, 0x0044, 0);
+		if (!ret)
+			ret = g955n_c3_spi_write(spi, packet, 0x0008, 1);
+		if (!ret)
+			ret = g955n_c3_spi_write(spi, packet, 0x6802, 1);
+	}
+free:
+	kfree(packet);
+release:
+	release_firmware(firmware);
+	return ret;
+}
+
+#endif
+
+static int g955n_c3_check(struct device *sensor, struct i2c_client *companion)
+{
+	struct device_node *node;
+	struct spi_device *spi;
+	struct device *dev;
+	u16 id;
+	int ret;
+
+	node = of_parse_phandle(sensor->of_node, "samsung,companion-spi", 0);
+	if (!node)
+		return companion_fw_check ? -ENODEV : 0;
+	dev = NULL;
+	if (of_device_is_compatible(node, "samsung,sm-g955n-73c3"))
+		dev = bus_find_device_by_of_node(&spi_bus_type, node);
+	of_node_put(node);
+	if (!dev)
+		return -ENODEV;
+
+	spi = to_spi_device(dev);
+	ret = g955n_c3_spi_read(spi, 0x0000, &id);
+	if (!ret) {
+		dev_info(sensor, "rear companion SPI1 ID=%04x\n", id);
+		if (id != 0x73c3)
+			ret = -ENODEV;
+	}
+#ifdef G955N_C3_SRAM
+	if (!ret && companion_fw_check) {
+		ret = g955n_c3_verify_firmware(spi, companion);
+		if (ret)
+			dev_warn(sensor, "rear companion firmware test failed: %d\n", ret);
+	}
+#endif
+	put_device(dev);
 	return ret;
 }
 
@@ -302,8 +575,16 @@ static int g955n_s5k2l2_probe(struct i2c_client *client)
 
 	if (!of_machine_is_compatible("samsung,dream2lteks") || client->addr != 0x2d)
 		return -ENODEV;
+	if ((companion_fw_start && !companion_fw_check) ||
+	    (companion_fw_check && (!companion_readback || stream_probe)) ||
+	    (companion_link_probe && !companion_fw_start))
+		return -EINVAL;
+#ifndef G955N_C3_SRAM
+	if (companion_fw_check)
+		return -EOPNOTSUPP;
+#endif
 #ifndef G955N_S5K2L2_SETFILE
-	if (stream_probe)
+	if (stream_probe || companion_link_probe)
 		return -EOPNOTSUPP;
 #endif
 	/* devm_clk_bulk_get retains the array until device resource release. */
@@ -346,16 +627,19 @@ static int g955n_s5k2l2_probe(struct i2c_client *client)
 		dev_info(dev, "rear camera sensor ID=%02x%02x revision=%02x\n",
 			 id[0], id[1], id[2]);
 		ret = id[0] == 0x20 && id[1] == 0xc2 ? 0 : -ENODEV;
+		if (!ret && companion_link_probe && id[2] != 0xa3)
+			ret = -ENODEV;
 		if (!ret && companion_readback) {
 			int status = g955n_rear_companion_status(client);
 
 			if (status)
-				dev_warn(dev, "rear companion readback failed: %d\n", status);
+				dev_warn(dev, "rear companion diagnostic failed: %d\n", status);
+
 		}
 
 #ifdef G955N_S5K2L2_SETFILE
 		if (!ret && stream_probe) {
-			ret = id[2] == 0xa3 ? g955n_rear_test_stream(client) : -ENODEV;
+			ret = id[2] == 0xa3 ? g955n_rear_test_stream(client, NULL) : -ENODEV;
 			if (ret)
 				dev_err_probe(dev, ret, "rear sensor stream test failed\n");
 		}
@@ -390,4 +674,7 @@ static struct i2c_driver g955n_s5k2l2_driver = {
 module_i2c_driver(g955n_s5k2l2_driver);
 
 MODULE_DESCRIPTION("SM-G955N S5K2L2 cold identification trial");
+#ifdef G955N_C3_SRAM
+MODULE_FIRMWARE(C3_FIRMWARE);
+#endif
 MODULE_LICENSE("GPL");

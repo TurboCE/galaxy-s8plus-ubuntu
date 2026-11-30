@@ -615,11 +615,32 @@ case " $("$BB" cat /proc/cmdline) " in
         [ "$("$BB" tr -d '\000' </proc/device-tree/soc@0/decon-handoff@12860000/status)" = disabled ] ||
             stop 'Rear camera ID requires DECON handoff disabled'
         log 'Starting rear camera sensor identification'
+        case " $("$BB" cat /proc/cmdline) " in
+            *" g955n.rear_camera_companion=1 "*)
+                if [ -f /bin/spi-s3c64xx.ko ] && ! "$BB" insmod /bin/spi-s3c64xx.ko; then
+                    stop 'Rear camera SPI controller module load failed'
+                fi
+                ;;
+        esac
+        case " $("$BB" cat /proc/cmdline) " in
+            *" g955n.rear_camera_companion_fw=1 "*)
+                if [ -f /bin/firmware_class.ko ] && ! "$BB" insmod /bin/firmware_class.ko; then
+                    stop 'Rear camera firmware loader module load failed'
+                fi
+                ;;
+        esac
         rear_link_pid=''
         for module in regmap-i2c g955n-s2mpb02-torch g955n-s5k2l2-readback; do
             case "$module: $("$BB" cat /proc/cmdline) " in
                 g955n-s5k2l2-readback:*" g955n.rear_camera_link=1 "*)
-                    "$BB" insmod /bin/g955n-csis1-link-test.ko rear_link=1 >/run/g955n-rear-link.log 2>&1 &
+                    set -- rear_link=1
+                    case " $("$BB" cat /proc/cmdline) " in
+                        *" g955n.rear_camera_companion_link=1 "*) set -- "$@" rear_wait_firmware=1 ;;
+                    esac
+                    case " $("$BB" cat /proc/cmdline) " in
+                        *" g955n.rear_camera_double_cam_bus=1 "*) set -- "$@" rear_double_bus=1 ;;
+                    esac
+                    "$BB" insmod /bin/g955n-csis1-link-test.ko "$@" >/run/g955n-rear-link.log 2>&1 &
                     rear_link_pid=$!
                     ready=no
                     for attempt in 1 2 3 4 5 6 7 8 9 10; do
@@ -644,6 +665,15 @@ case " $("$BB" cat /proc/cmdline) " in
             case "$module: $("$BB" cat /proc/cmdline) " in
                 g955n-s5k2l2-readback:*" g955n.rear_camera_companion=1 "*)
                     set -- "$@" companion_readback=1
+                    case " $("$BB" cat /proc/cmdline) " in
+                        *" g955n.rear_camera_companion_fw=1 "*) set -- "$@" companion_fw_check=1 ;;
+                    esac
+                    case " $("$BB" cat /proc/cmdline) " in
+                        *" g955n.rear_camera_companion_start=1 "*) set -- "$@" companion_fw_start=1 ;;
+                    esac
+                    case " $("$BB" cat /proc/cmdline) " in
+                        *" g955n.rear_camera_companion_link=1 "*) set -- "$@" companion_link_probe=1 ;;
+                    esac
                     ;;
             esac
             if ! "$BB" insmod "/bin/$module.ko" "$@" >/run/g955n-rear-insmod.log 2>&1; then
@@ -656,7 +686,7 @@ case " $("$BB" cat /proc/cmdline) " in
         fi
         case " $("$BB" cat /proc/cmdline) " in
             *" g955n.rear_camera_companion_rom=1 "*)
-                if [ -f /bin/spi-s3c64xx.ko ] &&
+                if [ -f /bin/spi-s3c64xx.ko ] && [ ! -d /sys/module/spi_s3c64xx ] &&
                    ! "$BB" insmod /bin/spi-s3c64xx.ko >/run/g955n-rear-rom.log 2>&1; then
                     log "$("$BB" cat /run/g955n-rear-rom.log)"
                     stop 'Rear camera SPI controller module load failed'
