@@ -3506,3 +3506,10 @@ standard udev camera paths for the reviewed camera stack.
   reboot and s2idle.
 - Verified Wi-Fi HTTPS at 5745 MHz and counted live access-point
   scan results from both bands.
+
+
+## 2026-11-30 — distinguish Samsung touchscreen control records
+
+- Match Samsung's FTS8CD56 event ID decoding and retain complete,
+  byte-delimited records for controller errors. Verified recovery
+  into Ubuntu and compared the full BOOT against the retained backup.

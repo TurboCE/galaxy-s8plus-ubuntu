@@ -9639,3 +9639,33 @@ After resume the Panfrost render node and bottom-speaker default
 route remained available. Concurrent silent playback and microphone
 capture through PipeWire recorded 133,120 frames. The BOOT image
 was unchanged by the backlight installation.
+
+
+## 2026-11-30 — BOOT readback and FTS8CD56 event classification
+
+After the owner reported TWRP, Mac USB enumeration showed the
+SM-G955N Ubuntu diagnostic interface. SSH confirmed the handset
+identity and running 6.18.0-g955n-usb-r100-vpn2. A read-only SHA-256
+of the 40 MiB BOOT partition matched the retained working backup.
+The archived console showed a restart and no kernel panic. The
+current kernel journal showed an s2idle entry and exit separated
+by 21.25 seconds and STMFTS warning records before and after it.
+No partition or installed driver was changed in this check.
+
+The Samsung FTS8CD56 driver uses the lower nibble only for packed
+contact enter, motion and leave. It uses the entire byte for other
+records. The existing 6.18 parser could report control records as
+false errors or hover events. The legacy warning also omitted the
+record ID and concatenated variable-width payload bytes. The
+revised proposal applies Samsung's ID rule only to the FTS8CD56
+variant and prints each byte of genuine controller error records.
+The earlier warning alone cannot establish its original record ID.
+
+Applied the driver hunk to the retained Linux 6.18 source and
+compiled the patched parser in a C harness with warnings treated
+as errors. A mixed FIFO retained wake/status completions and
+contact enter/motion/release, kept unsupported control IDs out of
+the hover and error handlers, and still reported genuine error
+records. The generic STMFTS decoding and empty FIFO termination
+also passed. An ARM64 build and physical touch after suspend with
+this change are pending.
