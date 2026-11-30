@@ -1,0 +1,133 @@
+Subject: [PATCH] power: supply: expose SM-G955N MAX77865 battery current
+
+Read the instant and averaged signed fuel-gauge registers when the
+board provides its shunt resistance. Korean revision 10 inherits a
+10 milliohm shunt from battery_data_dream2lte_eur_09.dtsi. Keep charge
+control unchanged and expose the current through Linux power_supply.
+
+Apply after proposal 0148.
+
+diff --git a/drivers/power/supply/max77865_battery.c b/drivers/power/supply/max77865_battery.c
+--- a/drivers/power/supply/max77865_battery.c
++++ b/drivers/power/supply/max77865_battery.c
+@@ -3,26 +3,40 @@
+ 
+ #include <linux/bitops.h>
+ #include <linux/i2c.h>
++#include <linux/math64.h>
+ #include <linux/module.h>
+ #include <linux/power_supply.h>
++#include <linux/property.h>
+ 
+ #define MAX77865_FG_STATUS	0x00
+ #define MAX77865_FG_REPSOC	0x06
+ #define MAX77865_FG_VCELL	0x09
++#define MAX77865_FG_CURRENT	0x0a
++#define MAX77865_FG_AVGCURRENT	0x0b
+ #define MAX77865_FG_BAT_ABSENT	BIT(3)
+ 
+-static enum power_supply_property max77865_battery_properties[] = {
++struct max77865_battery {
++	struct i2c_client *client;
++	struct power_supply_desc desc;
++	u32 rsns;
++};
++
++static const enum power_supply_property max77865_battery_properties[] = {
+ 	POWER_SUPPLY_PROP_PRESENT,
+ 	POWER_SUPPLY_PROP_STATUS,
+ 	POWER_SUPPLY_PROP_CAPACITY,
+ 	POWER_SUPPLY_PROP_VOLTAGE_NOW,
++	POWER_SUPPLY_PROP_CURRENT_NOW,
++	POWER_SUPPLY_PROP_CURRENT_AVG,
+ };
+ 
+ static int max77865_battery_get_property(struct power_supply *psy,
+ 					enum power_supply_property prop,
+ 					union power_supply_propval *value)
+ {
+-	struct i2c_client *client = power_supply_get_drvdata(psy);
++	struct max77865_battery *battery = power_supply_get_drvdata(psy);
++	struct i2c_client *client = battery->client;
++	int reg;
+ 	int word;
+ 
+ 	switch (prop) {
+@@ -49,6 +63,18 @@
+ 		/* The register uses 78.125 microvolts per count. */
+ 		value->intval = DIV_ROUND_CLOSEST(word * 625, 8);
+ 		return 0;
++	case POWER_SUPPLY_PROP_CURRENT_NOW:
++	case POWER_SUPPLY_PROP_CURRENT_AVG:
++		if (!battery->rsns)
++			return -EINVAL;
++		reg = prop == POWER_SUPPLY_PROP_CURRENT_NOW ?
++			MAX77865_FG_CURRENT : MAX77865_FG_AVGCURRENT;
++		word = i2c_smbus_read_word_data(client, reg);
++		if (word < 0)
++			return word;
++		/* Signed two's complement, 1.5625 microvolts per count. */
++		value->intval = div_s64((s64)(s16)word * 1562500, battery->rsns);
++		return 0;
+ 	default:
+ 		return -EINVAL;
+ 	}
+@@ -66,9 +92,9 @@
+ static int max77865_battery_probe(struct i2c_client *client)
+ {
+ 	struct power_supply_config config = {
+-		.drv_data = client,
+ 		.fwnode = dev_fwnode(&client->dev),
+ 	};
++	struct max77865_battery *battery;
+ 	struct power_supply *psy;
+ 	int ret;
+ 
+@@ -79,7 +105,21 @@
+ 	if (ret < 0)
+ 		return dev_err_probe(&client->dev, ret, "cannot read fuel gauge status\n");
+ 
+-	psy = devm_power_supply_register(&client->dev, &max77865_battery_desc, &config);
++	battery = devm_kzalloc(&client->dev, sizeof(*battery), GFP_KERNEL);
++	if (!battery)
++		return -ENOMEM;
++	battery->client = client;
++	battery->desc = max77865_battery_desc;
++	if (device_property_present(&client->dev, "maxim,rsns-microohm")) {
++		ret = device_property_read_u32(&client->dev, "maxim,rsns-microohm", &battery->rsns);
++		if (ret || battery->rsns < 5000 || battery->rsns > 10000)
++			return dev_err_probe(&client->dev, ret ?: -EINVAL,
++					     "invalid current-sense resistor\n");
++	} else {
++		battery->desc.num_properties -= 2;
++	}
++	config.drv_data = battery;
++	psy = devm_power_supply_register(&client->dev, &battery->desc, &config);
+ 	return PTR_ERR_OR_ZERO(psy);
+ }
+ 
+diff --git a/Documentation/devicetree/bindings/power/supply/maxim,max77865-fuel-gauge.yaml b/Documentation/devicetree/bindings/power/supply/maxim,max77865-fuel-gauge.yaml
+--- a/Documentation/devicetree/bindings/power/supply/maxim,max77865-fuel-gauge.yaml
++++ b/Documentation/devicetree/bindings/power/supply/maxim,max77865-fuel-gauge.yaml
+@@ -14,6 +14,10 @@
+     const: maxim,max77865-fuel-gauge
+   reg:
+     maxItems: 1
++  maxim,rsns-microohm:
++    description: Current-sense shunt resistance. Its presence enables battery current reporting.
++    minimum: 5000
++    maximum: 10000
+ 
+ required:
+   - compatible
+diff --git a/arch/arm64/boot/dts/exynos/exynos8895-dream2lteks.dts b/arch/arm64/boot/dts/exynos/exynos8895-dream2lteks.dts
+--- a/arch/arm64/boot/dts/exynos/exynos8895-dream2lteks.dts
++++ b/arch/arm64/boot/dts/exynos/exynos8895-dream2lteks.dts
+@@ -425,6 +425,7 @@
+ 	fuel-gauge@36 {
+ 		compatible = "maxim,max77865-fuel-gauge";
+ 		reg = <0x36>;
++		maxim,rsns-microohm = <10000>;
+ 	};
+ };
+ 

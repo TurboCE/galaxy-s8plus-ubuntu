@@ -8826,3 +8826,36 @@ with DHCP scanning suppression in brcmfmac. NetworkManager
 obtained a new lease and activated the link six seconds
 after wake. A subsequent scan worked without changes to
 DHCP, Wi-Fi power management or logging.
+
+## 2026-11-30 — Battery current through Linux power_supply and UPower
+
+Read the signed MAX77865 current registers using a temporary
+read-only probe. With USB online and the battery at 99 percent,
+the three instantaneous values were zero and the average was
+slightly negative. Confirmed the Korean revision 10 source
+inherits a 10 milliohm shunt. Neither the probe nor the driver
+writes charger limits or modes.
+
+Proposal 0153 built against ARM64 6.18 with W=1. The full
+kernel build preserved the config, release and exported module
+symbols. The only DT change was the fuel-gauge shunt property.
+Verified the previous camera BOOT hash and took fresh recovery
+backups before writing and reading back the new BOOT.
+
+On the new boot, Linux reported +2656 µA instantaneous and
++4531 µA average with the charger Full. UPower reported
+fully-charged and measured an energy rate of about 7 mW.
+The front/rear/front test verified 108 MMAP frames. GNOME
+Wayland received 65 front and 60 rear preview buffer
+attachments. The kernel error-priority journal was empty.
+
+The handset entered s2idle for 21.35 seconds and returned
+with the same boot ID, both cameras registered and Wi-Fi
+connected. Linux and UPower then saw Discharging and
+instantaneous current was zero. The Linux NFC family also
+passed CORE_RESET, CORE_INIT and discovery start/stop.
+Retained the BOOT and removed the temporary recovery timer.
+These measurements cover gauge reporting and controller
+discovery. Physical Qi charging and NFC tag operations
+are still unverified. The microSD host is registered but
+no removable card enumerated on this handset.

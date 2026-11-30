@@ -19,8 +19,15 @@ charger status was 0xb in the low nibble of DTLS01, which the Samsung
 driver classifies as discharging. A detected input alone does not
 establish battery charging. Proposal 0148 connects the fuel gauge's
 `status` property to the input driver's report using the power supply
-framework. The combined build is ready for wired and wireless charge
-transition testing in UPower.
+framework. Wired status changes were verified in UPower.
+Physical Qi charging still needs verification.
+
+Proposal 0153 adds read-only `current_now` and `current_avg`
+to the fuel-gauge device when the board DT supplies the current-sense
+resistor value. The Korean revision 10 DT declares 10 milliohms.
+The registers report signed net battery current. UPower can use the
+current and voltage to report an energy rate even while the battery
+is near full.
 
 ## Retained kernel console
 

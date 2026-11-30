@@ -3321,3 +3321,9 @@ Start the restricted LTO downloader on GNSS socket activation.
 Use the stock read-only GPS configuration in the BCM4773 hub's
 mount namespace and keep assistance downloads outside the vendor
 GNSS processes.
+
+## 2026-11-30 — Expose instantaneous and average battery current
+
+Add MAX77865 current readback to Linux power_supply with the
+Korean SM-G955N revision 10 shunt value. Verified readout and
+Ubuntu UPower on the normal boot and after s2idle.
