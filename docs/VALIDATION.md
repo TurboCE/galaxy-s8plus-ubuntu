@@ -9779,3 +9779,33 @@ The bottom speaker remained the default output. Automatic TWRP
 entry, protected partition checks and full BOOT readback passed.
 Physical taps and a full GNOME login using the touchscreen on this
 build are still pending.
+
+
+### Ubuntu audio profile switching and Voice resume on retained 6.18
+
+The normal WirePlumber session enumerated Standard/HiFi, Voice and
+Wired Headphones. The ALSA headphone jack control reported off and
+WirePlumber marked Wired Headphones unavailable. Standard selected
+PCM 0 for the bottom speaker and PCM 1 for the microphone. Voice
+selected PCM 2 for the earpiece and kept PCM 1 for the microphone.
+Both outputs share RDMA0, so they are tested in separate profiles.
+
+The standard Ubuntu PipeWire tools and packaged ALSA plugin ran
+simultaneous playback and capture in each profile. Both runs had
+moving hardware pointers, zero hardware error growth, zero clipped
+capture samples and no new audio/kernel fault. The capture contained
+217376 frames with Voice and 220448 frames with Standard. The
+internal microphone matched the Standard two-tone sequence. In Voice,
+the scheduled frequencies showed peaks of 3.19 and 1.37 PCM counts,
+below the physical detection threshold used by the test. No raw
+microphone recording was retained.
+
+With Voice selected before the RTC suspend, the same boot resumed
+after 21.16 seconds. USB Ethernet initially timed out, then responded
+on retry. Voice remained selected without reapplying it and completed
+silent playback with simultaneous microphone capture of 183296
+frames. Switching back to Standard briefly removed the default
+PipeWire node while it was rebuilt. Verified the final HiFi profile,
+PCM 0 output, PCM 1 input and original endpoint volumes. Current
+receiver audibility and attached-headset input/output were not
+qualified by this run.
