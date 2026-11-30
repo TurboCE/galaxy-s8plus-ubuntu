@@ -195,7 +195,81 @@ diff --git a/drivers/input/touchscreen/stmfts.c b/drivers/input/touchscreen/stmf
  
  	mutex_unlock(&sdata->mutex);
  	return IRQ_HANDLED;
-@@ -519,6 +546,72 @@
+@@ -332,43 +359,51 @@
+ 	return 0;
+ }
+ 
+-static int stmfts_input_open(struct input_dev *dev)
+-{
+-	struct stmfts_data *sdata = input_get_drvdata(dev);
+-	int err;
+-
+-	err = pm_runtime_resume_and_get(&sdata->client->dev);
+-	if (err)
+-		return err;
++/* The caller holds sdata->mutex while applying the sensing configuration. */
++static int stmfts_start_sensing(struct stmfts_data *sdata)
++{
++	int err;
+ 
+ 	err = i2c_smbus_write_byte(sdata->client, STMFTS_MS_MT_SENSE_ON);
+-	if (err) {
+-		pm_runtime_put_sync(&sdata->client->dev);
+-		return err;
+-	}
+-
+-	mutex_lock(&sdata->mutex);
+-	sdata->running = true;
++	if (err)
++		return err;
+ 
+ 	if (sdata->hover_enabled) {
+ 		err = i2c_smbus_write_byte(sdata->client,
+ 					   STMFTS_SS_HOVER_SENSE_ON);
+ 		if (err)
+-			dev_warn(&sdata->client->dev,
+-				 "failed to enable hover\n");
+-	}
+-	mutex_unlock(&sdata->mutex);
++			dev_warn(&sdata->client->dev, "failed to enable hover\n");
++	}
+ 
+ 	if (sdata->use_key) {
+ 		err = i2c_smbus_write_byte(sdata->client,
+ 					   STMFTS_MS_KEY_SENSE_ON);
+ 		if (err)
+-			/* I can still use only the touch screen */
+-			dev_warn(&sdata->client->dev,
+-				 "failed to enable touchkey\n");
++			dev_warn(&sdata->client->dev, "failed to enable touchkey\n");
+ 	}
+ 
+ 	return 0;
++}
++
++static int stmfts_input_open(struct input_dev *dev)
++{
++	struct stmfts_data *sdata = input_get_drvdata(dev);
++	int err;
++
++	err = pm_runtime_resume_and_get(&sdata->client->dev);
++	if (err)
++		return err;
++
++	mutex_lock(&sdata->mutex);
++	err = stmfts_start_sensing(sdata);
++	if (!err)
++		sdata->running = true;
++	mutex_unlock(&sdata->mutex);
++
++	if (err)
++		pm_runtime_put_sync(&sdata->client->dev);
++
++	return err;
+ }
+ 
+ static void stmfts_input_close(struct input_dev *dev)
+@@ -519,6 +554,79 @@
  };
  ATTRIBUTE_GROUPS(stmfts_sysfs);
  
@@ -257,6 +331,13 @@ diff --git a/drivers/input/touchscreen/stmfts.c b/drivers/input/touchscreen/stmf
 +
 +	sdata->chip_id = (id[1] << 8) | id[2];
 +
++	/* Existing evdev users do not reopen the input after a system reset. */
++	mutex_lock(&sdata->mutex);
++	ret = sdata->running ? stmfts_start_sensing(sdata) : 0;
++	mutex_unlock(&sdata->mutex);
++	if (ret)
++		return dev_err_probe(&client->dev, ret, "failed to restore sensing\n");
++
 +	ret = stmfts_fts8cd56_write(client, 0x2c, 0x48);
 +	if (ret)
 +		return dev_err_probe(&client->dev, ret, "controller interrupt enable failed\n");
@@ -268,7 +349,7 @@ diff --git a/drivers/input/touchscreen/stmfts.c b/drivers/input/touchscreen/stmf
  static int stmfts_power_on(struct stmfts_data *sdata)
  {
  	int err;
-@@ -535,6 +628,14 @@
+@@ -535,6 +643,14 @@
  	 */
  	msleep(20);
  
@@ -283,7 +364,7 @@ diff --git a/drivers/input/touchscreen/stmfts.c b/drivers/input/touchscreen/stmf
  	err = i2c_smbus_read_i2c_block_data(sdata->client, STMFTS_READ_INFO,
  					    sizeof(reg), reg);
  	if (err < 0)
-@@ -590,6 +691,8 @@
+@@ -590,6 +706,8 @@
  	struct stmfts_data *sdata = data;
  
  	disable_irq(sdata->client->irq);
@@ -292,7 +373,7 @@ diff --git a/drivers/input/touchscreen/stmfts.c b/drivers/input/touchscreen/stmf
  	regulator_bulk_disable(ARRAY_SIZE(sdata->regulators),
  						sdata->regulators);
  }
-@@ -638,6 +741,7 @@
+@@ -638,6 +756,7 @@
  	i2c_set_clientdata(client, sdata);
  
  	sdata->client = client;
@@ -300,7 +381,7 @@ diff --git a/drivers/input/touchscreen/stmfts.c b/drivers/input/touchscreen/stmf
  	mutex_init(&sdata->mutex);
  	init_completion(&sdata->cmd_done);
  
-@@ -740,6 +844,10 @@
+@@ -740,6 +859,10 @@
  	struct stmfts_data *sdata = dev_get_drvdata(dev);
  	int ret;
  
@@ -311,7 +392,7 @@ diff --git a/drivers/input/touchscreen/stmfts.c b/drivers/input/touchscreen/stmf
  	ret = i2c_smbus_write_byte(sdata->client, STMFTS_SLEEP_IN);
  	if (ret)
  		dev_warn(dev, "failed to suspend device: %d\n", ret);
-@@ -752,6 +860,9 @@
+@@ -752,6 +875,9 @@
  	struct stmfts_data *sdata = dev_get_drvdata(dev);
  	int ret;
  
@@ -321,7 +402,7 @@ diff --git a/drivers/input/touchscreen/stmfts.c b/drivers/input/touchscreen/stmf
  	ret = i2c_smbus_write_byte(sdata->client, STMFTS_SLEEP_OUT);
  	if (ret)
  		dev_err(dev, "failed to resume device: %d\n", ret);
-@@ -781,8 +892,11 @@
+@@ -781,8 +907,11 @@
  };
  
  #ifdef CONFIG_OF

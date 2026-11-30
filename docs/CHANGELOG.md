@@ -3525,3 +3525,10 @@ standard udev camera paths for the reviewed camera stack.
 - Stop sending the generic STMFTS sleep and wake opcodes from the
   FTS8CD56 runtime-PM callbacks. Verified the controller error was absent
   during boot, RTC suspend/resume and three input open/close cycles.
+
+
+## 2026-11-30 — restore touch scanning after system sleep
+
+- Reapply sensing on FTS8CD56 reset when an input consumer already
+  holds the device. Verified that an open evdev file stayed active
+  through RTC-woken s2idle on the retained build.

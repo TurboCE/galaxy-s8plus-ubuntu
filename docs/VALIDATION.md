@@ -9743,3 +9743,39 @@ touch delivery to the login screen and to an existing consumer
 across suspend remain unverified. The diagnostic build also showed
 no SENSEON command during its same-boot hardware reset, so that
 case should be checked with the input device already open before sleep.
+
+
+### Restore FTS8CD56 sensing for an existing evdev user
+
+The original system-resume sequence reset the FTS8CD56 and restored
+the interrupt but did not restart sensing. Unlike a new open, an
+existing consumer does not call the input-open callback after
+resume. Samsung's reset path explicitly starts sensing again.
+The shared sensing function now reapplies the active input's
+sensing configuration before enabling the IRQ. The reset path
+leaves the scanner inactive when the input was closed.
+
+A C harness executed the changed callbacks. It verified that a
+closed input does not start sensing, active input restores normal,
+hover and key scanning in order, and a sensing failure is returned
+without enabling the interrupt. The full ARM64 kernel preserved the
+configuration, module ABI, embedded tree and ramdisk. The deployed
+driver matched the published patch byte for byte.
+
+A transient process opened the real evdev node without grabbing it
+and held the same file descriptor until the kernel recorded
+suspend exit. It checked the input device identity and runtime-PM
+state with the original file descriptor. RTC-woken s2idle took
+24.14 seconds on the preceding BOOT and 21.81 seconds on the changed
+BOOT. The previous test confirms the kernel device identity can
+survive even if scanning is not explicitly restored. The new build
+completed the reset and sensing path without logging a controller
+error. The test neither collected touch coordinates nor required
+a synthetic input device.
+
+The retained build passed connected DSI and Wi-Fi checks, unprivileged
+NFC discovery, and both camera streams through PipeWire after wake.
+The bottom speaker remained the default output. Automatic TWRP
+entry, protected partition checks and full BOOT readback passed.
+Physical taps and a full GNOME login using the touchscreen on this
+build are still pending.
