@@ -8859,3 +8859,34 @@ These measurements cover gauge reporting and controller
 discovery. Physical Qi charging and NFC tag operations
 are still unverified. The microSD host is registered but
 no removable card enumerated on this handset.
+
+## 2026-11-30 — Actual Ubuntu upgrade, normal reboot and s2idle
+
+Updated all configured signed APT indexes and installed 45
+package updates with zero additions or removals. The upgrade
+included NetworkManager, ALSA userspace, Firefox and ChatGPT.
+Both dpkg audit and apt dependency checks passed. The full
+BOOT hash matched before and after the ordinary reboot. This
+was a Noble package upgrade. GNOME, Mutter and PipeWire did
+not have upgrades in this transaction.
+
+With the new NetworkManager, two intentional disconnect and
+reconnect cycles restored the same profile at 5745 MHz and
+downloaded 254968 bytes each over interface-bound HTTPS.
+Wi-Fi auto-connected after reboot. The Wayland EGL client
+reported Mali-G71 Panfrost, and DECON exposed the connected
+DSI output. Front, rear and front MMAP captured 108 verified
+buffers after reboot, and both Wayland previews attached
+buffers. A silent PipeWire playback completed while the
+microphone captured 225280 bytes, which were discarded.
+This exercised stream operation without an acoustic test.
+
+After 19.88 seconds in s2idle, the same boot restored USB
+SSH, Wi-Fi and GNOME. Ubuntu's SensorProxy still reported
+accelerometer and ambient light support. The single Wi-Fi
+DHCP scan suppression message recurred during reconnection.
+On-device modinfo had failed for the unprivileged user
+because generated kmod indexes had inherited umask 077.
+Regenerated them with umask 022 and verified ordinary-user
+module lookup for MMC and both camera modules. The offline
+image stager now supplies the same umask explicitly.

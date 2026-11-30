@@ -110,7 +110,8 @@ class MainlineRootfsTests(unittest.TestCase):
                 hardware.install_mainline_modules(root, modules)
             self.assertTrue((destination / 'modules.order').is_file())
             self.assertFalse((destination / 'build').is_symlink())
-            depmod.assert_called_with(['chroot', str(root), '/usr/sbin/depmod', release], check=True)
+            depmod.assert_called_with(['chroot', str(root), '/usr/sbin/depmod', release],
+                                      check=True, umask=0o022)
 
 
 if __name__ == '__main__':

@@ -3327,3 +3327,9 @@ GNSS processes.
 Add MAX77865 current readback to Linux power_supply with the
 Korean SM-G955N revision 10 shunt value. Verified readout and
 Ubuntu UPower on the normal boot and after s2idle.
+
+## 2026-11-30 — Validate a live Ubuntu upgrade on the 6.18 port
+
+Discover the connected NetworkManager Wi-Fi interface in the
+reconnect probe. Rebuild the offline rootfs module indexes with
+normal read permissions for unprivileged diagnostics.

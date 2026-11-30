@@ -4,8 +4,8 @@
 Uses the active or explicitly selected stored NetworkManager Wi-Fi profile
 without reading credentials; restores the original active profile afterward.
 Never changes profile, MAC, power-saving policy, radio firmware or partitions.
-It disconnects only wlan0, so launch from an independent bounded local service,
-not an SSH session tied to that interface. Evidence excludes SSID/IP/UUID.
+It disconnects the active Wi-Fi interface. Launch it from an independent
+bounded local service. Evidence excludes SSID/IP/UUID.
 """
 import argparse
 import json
@@ -32,13 +32,13 @@ def interrupt(_signal, _frame):
     raise InterruptedError('Reconnect diagnostic interrupted')
 
 
-def traffic():
-    link = command('iw', 'dev', 'wlan0', 'link', timeout=5)
+def traffic(interface):
+    link = command('iw', 'dev', interface, 'link', timeout=5)
     frequency = re.search(r'^\s*freq:\s*(\d+)', link, re.M)
     if frequency is None:
         raise RuntimeError('Wi-Fi is not associated')
     raw = command('curl', '--silent', '--show-error', '--fail', '--location',
-                  '--proto', '=https', '--interface', 'wlan0',
+                  '--proto', '=https', '--interface', interface,
                   '--connect-timeout', '10', '--max-time', '25', '--output',
                   '/dev/null', '--write-out', '%{http_code} %{size_download} %{time_total}',
                   URL, timeout=30)
@@ -58,13 +58,20 @@ def main():
     args = parser.parse_args()
     if not args.exercise_reconnect:
         parser.error('Explicit --exercise-reconnect required')
-    if (os.geteuid() or 'g955n-ubuntu' not in platform.release()
+    release = platform.release()
+    if (os.geteuid() or not ('g955n-ubuntu' in release or
+                            re.fullmatch(r'6\.18\..*-g955n-.*', release))
             or 'SM-G955N' not in Path('/proc/device-tree/model').read_text()):
         raise SystemExit('Requires root on the native SM-G955N Ubuntu kernel')
     boot = Path('/proc/sys/kernel/random/boot_id').read_text()
-    if command('nmcli', '-g', 'GENERAL.TYPE', 'device', 'show', 'wlan0') != 'wifi':
-        raise SystemExit('Unexpected network interface type')
-    original = command('nmcli', '-g', 'GENERAL.CON-UUID', 'device', 'show', 'wlan0')
+    devices = command('nmcli', '-t', '-f', 'DEVICE,TYPE,STATE', 'device', 'status')
+    active_wifi = [name for name, kind, state in
+                   (line.split(':', 2) for line in devices.splitlines())
+                   if kind == 'wifi' and state == 'connected']
+    if len(active_wifi) != 1:
+        raise SystemExit('Requires exactly one connected Wi-Fi device')
+    interface, = active_wifi
+    original = command('nmcli', '-g', 'GENERAL.CON-UUID', 'device', 'show', interface)
     profile = args.profile_uuid or original
     if not all(re.fullmatch(r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}', value)
                for value in (original, profile)):
@@ -83,18 +90,18 @@ def main():
     disconnected = False
     started = time.monotonic()
     try:
-        result['baseline'] = traffic()
+        result['baseline'] = traffic(interface)
         for index in range(args.cycles):
             cycle_start = time.monotonic()
             # Mark first so even an interrupted nmcli call triggers restoration.
             disconnected = True
-            command('nmcli', '--wait', '15', 'device', 'disconnect', 'wlan0', timeout=20)
-            command('nmcli', '--wait', '30', 'connection', 'up', 'uuid', profile, 'ifname', 'wlan0', timeout=35)
-            active = command('nmcli', '-g', 'GENERAL.CON-UUID', 'device', 'show', 'wlan0')
+            command('nmcli', '--wait', '15', 'device', 'disconnect', interface, timeout=20)
+            command('nmcli', '--wait', '30', 'connection', 'up', 'uuid', profile, 'ifname', interface, timeout=35)
+            active = command('nmcli', '-g', 'GENERAL.CON-UUID', 'device', 'show', interface)
             if active != profile:
                 raise RuntimeError('Reconnected profile differs')
             disconnected = False
-            sample = traffic()
+            sample = traffic(interface)
             sample.update(cycle=index + 1, reconnect_and_traffic_seconds=round(time.monotonic() - cycle_start, 3))
             result['cycles'].append(sample)
         result['passed'] = len(result['cycles']) == args.cycles
@@ -106,11 +113,11 @@ def main():
         signal.signal(signal.SIGINT, signal.SIG_IGN)
         if disconnected or profile != original:
             try:
-                command('nmcli', '--wait', '30', 'connection', 'up', 'uuid', original, 'ifname', 'wlan0', timeout=35)
+                command('nmcli', '--wait', '30', 'connection', 'up', 'uuid', original, 'ifname', interface, timeout=35)
             except Exception:
                 result['restoration_error'] = True
         try:
-            result['original_profile_restored'] = command('nmcli', '-g', 'GENERAL.CON-UUID', 'device', 'show', 'wlan0') == original
+            result['original_profile_restored'] = command('nmcli', '-g', 'GENERAL.CON-UUID', 'device', 'show', interface) == original
         except Exception:
             result['original_profile_restored'] = False
         result['same_boot'] = Path('/proc/sys/kernel/random/boot_id').read_text() == boot

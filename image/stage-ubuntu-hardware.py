@@ -264,7 +264,7 @@ def install_mainline_modules(root, source):
                 raise ValueError(f'Existing modules differ for kernel release {release}')
         else:
             candidate.rename(destination)
-    subprocess.run(['chroot', str(root), '/usr/sbin/depmod', release], check=True)
+    subprocess.run(['chroot', str(root), '/usr/sbin/depmod', release], check=True, umask=0o022)
 
 
 def main():
