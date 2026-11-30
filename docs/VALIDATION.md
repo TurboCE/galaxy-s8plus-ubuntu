@@ -9944,3 +9944,28 @@ were readable. This checks data interfaces. Physical rotation,
 near/far transitions, walking counts and sensor calibration still
 need their own measurements. Wi-Fi remained associated and PCM 0
 was the default bottom speaker.
+
+
+### BCM4773 assistance and GeoClue recovery on the retained lens BOOT
+
+On the recovered Ubuntu desktop, the BCM4773 hub reported firmware
+ready, the system clock was synchronized and the GNSS socket was
+active. The first bounded client received no NMEA. The HAL accepted
+UTC, the coarse estimate and the cached 119431-byte Broadcom XTRA
+payload before its start call, but the vendor process exited during
+acquisition. The configured GNSS recovery requested one hub restart.
+
+The next ordinary GeoClue request returned a network accuracy
+estimate of 25000 m. The HAL accepted XTRA again and stopped cleanly
+after 335 checksum-valid NMEA records, with zero satellite reports
+and zero fix callbacks. The USB SSH check timed out during that
+request. USB and the configured VPN both answered on the same boot
+afterward. No new s2idle entry was logged during these requests.
+
+A separate client on the normal GNSS socket then received 83
+checksum-valid records in 47.4 seconds, including GGA and RMC.
+It observed no positive GGA fix, valid RMC fix or satellites in
+use. No position coordinates or raw NMEA were recorded. Ubuntu
+SensorProxy continued to expose accelerometer, light and proximity,
+and the bottom speaker remained the default. The intermittent
+initial vendor-engine exit and a true satellite fix remain open.
