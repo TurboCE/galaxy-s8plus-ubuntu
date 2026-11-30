@@ -18,3 +18,9 @@
 &{/soc@0/i2c@10990000/camera@2d} {
 	lens-focus = <&rear_lens>;
 };
+
+
+&{/soc@0/csis@12ca0000} {
+	/* The original receiver has no media graph for ancillary links. */
+	compatible = "samsung,sm-g955n-csis0-lens";
+};

@@ -1648,7 +1648,8 @@ static int g955n_csis1_video_probe(struct platform_device *pdev)
 		return PTR_ERR(dma_dev);
 	}
 	camera->dma_dev = dma_dev;
-	camera->rear = of_device_is_compatible(dev->of_node, "samsung,sm-g955n-csis0");
+	camera->rear = of_device_is_compatible(dev->of_node, "samsung,sm-g955n-csis0") ||
+		       of_device_is_compatible(dev->of_node, "samsung,sm-g955n-csis0-lens");
 	mutex_init(&camera->lock);
 	mutex_init(&camera->sensor_lock);
 	/* Lens ancillary links need a media device before the async bind. */
@@ -1711,6 +1712,7 @@ static void g955n_csis1_video_remove(struct platform_device *pdev)
 static const struct of_device_id g955n_csis1_video_match[] = {
 	{ .compatible = "samsung,sm-g955n-csis1" },
 	{ .compatible = "samsung,sm-g955n-csis0" },
+	{ .compatible = "samsung,sm-g955n-csis0-lens" },
 	{ }
 };
 

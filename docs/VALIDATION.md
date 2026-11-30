@@ -9853,3 +9853,21 @@ rollback window and full BOOT restoration has not been verified.
 Use the saved full BOOT and previous camera module after verifying
 recovery identity. The physical actuator movement, autofocus
 algorithm, flash strobe and optical illumination remain unqualified.
+
+
+### Protect the AK7371 topology from the legacy CSIS receiver
+
+The lens fragment only matches the lens-aware CSIS0 compatible.
+A receiver module without media graph initialization cannot bind
+that topology. BOOT preflight rejects an enabled rear lens with
+the legacy compatible, including a legacy fallback after the new
+compatible. BOOT preflight rejected the exact failing image and
+accepted the guarded tree with one CAM0 DMA owner. The existing
+ordinary rear compatible remains valid without a lens. The
+guarded AArch64 receiver built with W=1.
+
+The full retained BOOT backup matched the pretrial backup, and
+each protected partition backup matched its recorded hash. The
+USB diagnostic gadget was still present. The initramfs status
+probe and SSH did not respond, and no TWRP ADB device appeared.
+No new BOOT was written during this check.

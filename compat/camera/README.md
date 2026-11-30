@@ -398,10 +398,13 @@ same configuration.
 An opt-in `g955n-rear-ak7371.dtsi` fragment connects the Korean board's
 AK7371 to the rear V4L2 sensor. Apply proposal 0155, build with
 `CONFIG_VIDEO_AK7375=m` and `CONFIG_VIDEO_V4L2_SUBDEV_API=y`, and use
-the CSIS receiver with media device registration. Stage the lens
-module and make its OF modalias discoverable before booting the
-fragment. The rear camera's async sensor notifier waits for the
-linked lens before registering the capture node.
+the CSIS receiver with media device registration. The fragment
+uses the lens-aware CSIS0 compatible without a legacy fallback.
+Older receiver modules cannot bind that topology, and BOOT
+preflight rejects a lens topology that still allows the legacy
+receiver to bind. Stage the lens and updated receiver modules
+before booting the fragment. The rear camera's async sensor
+notifier waits for the linked lens before registering capture.
 
 The lens subdevice provides `V4L2_CID_FOCUS_ABSOLUTE`.
 Verify the device and supplies with small moves before broader

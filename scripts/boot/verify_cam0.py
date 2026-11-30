@@ -7,6 +7,9 @@ from boot.mkdtbh import FDT_MAGIC, fdt_nodes
 
 CAM0 = '/soc@0/iommu@12d10000'
 BOARD = b'samsung,dream2lteks'
+REAR_SENSOR = '/soc@0/i2c@10990000/camera@2d'
+REAR_RECEIVER = '/soc@0/csis@12ca0000'
+LENS_RECEIVER_COMPATIBLE = b'samsung,sm-g955n-csis0-lens\0'
 
 
 def verify_cam0_ownership(kernel):
@@ -29,16 +32,23 @@ def verify_cam0_ownership(kernel):
 
 
 def verify_cam0_tree(nodes):
-    if CAM0 not in nodes:
-        return
-
-    owners = []
-    providers = {}
     available = {}
     for path, props in nodes.items():
         parent = path.rpartition('/')[0] or '/'
         available[path] = (available.get(parent, True) and
                            props.get('status', b'okay\0') in (b'okay\0', b'ok\0'))
+
+    if (available.get(REAR_SENSOR) and available.get(REAR_RECEIVER)
+            and 'lens-focus' in nodes[REAR_SENSOR]
+            and nodes[REAR_RECEIVER].get('compatible') != LENS_RECEIVER_COMPATIBLE):
+        raise ValueError('SM-G955N rear lens requires the lens-aware CSIS0 compatible without fallback')
+
+    if CAM0 not in nodes:
+        return
+
+    owners = []
+    providers = {}
+    for path, props in nodes.items():
         handle = props.get('phandle', props.get('linux,phandle'))
         cells = props.get('#iommu-cells')
         if handle is not None and cells is not None:
