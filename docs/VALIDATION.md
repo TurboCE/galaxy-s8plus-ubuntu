@@ -9079,3 +9079,22 @@ corresponds to the brcmfmac DHCP critical-protocol guard.
 NetworkManager began DHCP 2.24 seconds before the resume
 scan message and recorded a lease within 0.22 seconds of it.
 The WLAN remained connected. The driver guard was retained.
+
+### Retained Ubuntu hardware paths after the camera and Wi-Fi changes
+
+The Wayland session reported Mali-G71 Panfrost and a connected
+DSI panel. The existing PipeWire test completed silent playback
+with simultaneous microphone capture. It discarded the capture
+samples. BlueZ discovery received 24 live LE reports and ended
+normally. Classic discovery started and stopped without a live
+peer report. The NFC controller accepted discovery and powered
+down in 24 ms. These discovery checks do not qualify a paired
+peripheral or tag.
+
+SensorProxy reported the accelerometer and ambient-light sensor,
+and the standard GeoClue account could read the compass
+capability. The kernel provided the gyroscope, magnetometer,
+pressure and step IIO devices. The stationary step endpoint
+returned zero after an initial EAGAIN. The removable MMC host
+reported no enumerated card, and USB power was online while
+wireless power was offline at this checkpoint.
