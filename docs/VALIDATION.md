@@ -8771,3 +8771,36 @@ The device did not re-enumerate on the subsequent recovery
 request, so the desktop candidate was not written to BOOT.
 Both cameras in GNOME and the desktop reboot and suspend tests
 remain to be verified.
+
+## 2026-11-30 — Dual camera desktop boot and RTC resume
+
+TWRP reported the G955N bootloader. Verified the original
+full BOOT hash and protected partition backups before writing
+the desktop candidate and reading it back. The first normal
+boot exposed the front receiver but deferred the rear sensor
+because the existing torch module did not provide comp-avdd.
+Installed the S2MPB02 rear-rail module already used in the
+read-only trial, preserved the old module in the rollback
+directory, and rebooted normally.
+
+The front, rear, front MMAP sequence produced 108 verified
+frames on Ubuntu. Each competing STREAMON returned EBUSY.
+In the unlocked GNOME Wayland session, the separate front
+and rear previews submitted 52 and 63 buffer attachments
+over their respective test windows. Both released CAM0
+and returned its IOMMU to runtime suspend. The kernel
+error-priority journal was empty through this test.
+
+The kernel logged s2idle entry and exit 20.61 seconds apart.
+The boot ID was unchanged, and the resume hook reported the
+RTC alarm as the wake source. A second MMAP sequence after
+resume verified another 108 frames across both cameras.
+The desktop had locked by then, and each preview attached
+two Wayland buffers during that locked-session check.
+
+A Wi-Fi scan request reported the driver's suppressed scan
+state during resume. NetworkManager reported the interface
+connected. A subsequent scan returned ten networks and
+logged no new kernel errors. Retained the dual-camera BOOT
+after the tests, recorded its full hash, and removed the
+temporary recovery timer. Both V4L2 nodes remained available.

@@ -368,6 +368,13 @@ use its DMA device. An active stream holds CAM0 until STREAMOFF or
 close. Another stream start returns `EBUSY` so it can be retried
 when the first camera stops.
 
+Build the camera HSI2C and SPI variants with proposals 0151 and
+0152. Use the S2MPB02 module that registers the rear camera rails
+from DT. The older torch-only build leaves the rear subdevice
+waiting for `comp-avdd` and prevents its video node from registering.
+When preprocessing a decompiled board DTS with GCC, pass `-undef`
+so the `linux,code` GPIO key properties keep their original names.
+
 Use the rear camera's DT modalias to load the S5K2L2 module, and
 load the common receiver in video mode as for the front camera.
 The front and rear launchers use V4L2 and GStreamer Bayer conversion.
