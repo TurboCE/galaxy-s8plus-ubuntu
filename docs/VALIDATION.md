@@ -1,5 +1,20 @@
 # Hardware validation
 
+### 2026-12-03 — live S2MM005 DisplayPort Configure ACK
+
+The restored USB host role started xHCI in the dry sink/DFP state. Both
+root hubs appeared, but the attached dock and storage were absent from
+the USB bus in this connection. No filesystem transfer was attempted.
+
+On the retained BOOT, the first live DisplayPort trial verified the
+Discover Modes, Enter Mode and Configure responses with pin assignment D.
+The partner capability was 0x00000c05 and the initial status 0x0000001a
+had HPD low. The updated trial additionally waits for a post-Configure
+HPD event. It built for ARM64 with W=1, and mocked tests passed for USB
+and display pin choice, unsafe attach, absent monitor, timeout and
+post-Configure HPD. A Configure ACK is not a display training or scanout
+result.
+
 ### 2026-12-01 — USB host trial and DisplayPort mailbox checks
 
 TWRP showed on the handset after the recovery reboot. The Mac did not

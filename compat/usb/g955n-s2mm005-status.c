@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-only
-/* Read the Samsung S2MM005 Type-C firmware status on the Korean SM-G955N. */
+/* Samsung S2MM005 Type-C status and link bring-up on the Korean SM-G955N. */
 #include <linux/bitfield.h>
+#include <linux/delay.h>
 #include <linux/i2c.h>
+#include <linux/jiffies.h>
 #include <linux/module.h>
+#include <linux/mutex.h>
 #include <linux/of.h>
 #include <linux/property.h>
 #include <linux/regulator/consumer.h>
@@ -13,7 +16,21 @@
 #include <linux/usb/typec_dp.h>
 #include <linux/workqueue.h>
 
+#define S2MM005_COMMAND		0x0010
 #define S2MM005_FUNC_STATE	0x0020
+#define S2MM005_IRQ_STATUS	0x0030
+#define S2MM005_IRQ_VDM_WORD	5
+#define S2MM005_IRQ_MODES	BIT(3)
+#define S2MM005_IRQ_ENTER	BIT(4)
+#define S2MM005_IRQ_ATTENTION	BIT(6)
+#define S2MM005_IRQ_DP_STATUS	BIT(16)
+#define S2MM005_IRQ_CONFIGURE	BIT(17)
+#define S2MM005_INT_CLEAR	0x01
+#define S2MM005_MODE_INTERFACE	0x03
+#define S2MM005_DP_CONFIGURE	0x30
+#define S2MM005_ALT_START	0x31
+#define S2MM005_ALT_ADVANCE	0x32
+#define S2MM005_ALT_STOP	0x33
 #define S2MM005_LP_STATE	0x0060
 #define S2MM005_RX_DP_MODE	0x0560
 #define S2MM005_RX_DP_ENTER	0x0580
@@ -176,10 +193,204 @@ static ssize_t dp_vdm_negotiation_show(struct device *dev,
 }
 static DEVICE_ATTR_RO(dp_vdm_negotiation);
 
+static DEFINE_MUTEX(s2mm005_dp_lock);
+
+static int s2mm005_command(struct i2c_client *client, const u8 *cmd, size_t len)
+{
+	u8 data[5];
+	int ret;
+
+	if (WARN_ON_ONCE(len > sizeof(data) - 2))
+		return -EINVAL;
+	put_unaligned_be16(S2MM005_COMMAND, data);
+	memcpy(data + 2, cmd, len);
+	ret = i2c_master_send(client, data, len + 2);
+	return ret == len + 2 ? 0 : (ret < 0 ? ret : -EIO);
+}
+
+static int s2mm005_dp_command(struct i2c_client *client, u8 command)
+{
+	const u8 data[] = { S2MM005_MODE_INTERFACE, command };
+
+	return s2mm005_command(client, data, sizeof(data));
+}
+
+static int s2mm005_dp_check_safe(struct i2c_client *client)
+{
+	u32 state, low_power;
+	int ret;
+
+	ret = s2mm005_read_state(client, S2MM005_FUNC_STATE, &state);
+	if (ret)
+		return ret;
+	if (!(state & S2MM005_ATTACH_DONE) || !(state & S2MM005_IS_DFP))
+		return -ENOTCONN;
+	ret = s2mm005_read_state(client, S2MM005_LP_STATE, &low_power);
+	if (ret)
+		return ret;
+	if (state & (S2MM005_VBUS_CC_SHORT | S2MM005_VBUS_SBU_SHORT) ||
+	    !(low_power & S2MM005_RUN_DRY) || (low_power & S2MM005_WATER_DET))
+		return -EPERM;
+	return 0;
+}
+
+static int s2mm005_dp_wait_irq(struct i2c_client *client, u32 mask, u32 *seen)
+{
+	unsigned long timeout = jiffies + msecs_to_jiffies(2500);
+	const u8 clear = S2MM005_INT_CLEAR;
+	__le32 status[12];
+	u32 pending;
+	int ret;
+
+	while ((*seen & mask) != mask) {
+		ret = s2mm005_dp_check_safe(client);
+		if (ret)
+			return ret;
+		ret = s2mm005_read(client, S2MM005_IRQ_STATUS, status, sizeof(status));
+		if (ret)
+			return ret;
+		pending = le32_to_cpu(status[S2MM005_IRQ_VDM_WORD]);
+		if (pending) {
+			ret = s2mm005_command(client, &clear, sizeof(clear));
+			if (ret)
+				return ret;
+			*seen |= pending;
+			if ((*seen & mask) == mask)
+				break;
+		}
+		if (time_after_eq(jiffies, timeout)) {
+			dev_dbg(&client->dev, "DP VDM timed out, expected 0x%x, saw 0x%x\n",
+				mask, *seen);
+			return -ETIMEDOUT;
+		}
+		msleep(30);
+	}
+
+	return 0;
+}
+
+static int s2mm005_dp_pick_pin(u32 capability, bool keep_usb)
+{
+	u32 pins = DP_CAP_PIN_ASSIGN_UFP_D(capability);
+
+	if (!(DP_CAP_CAPABILITY(capability) & DP_CAP_UFP_D))
+		return -EOPNOTSUPP;
+	if (keep_usb)
+		return pins & BIT(DP_PIN_ASSIGN_D) ? BIT(DP_PIN_ASSIGN_D) : -EOPNOTSUPP;
+	if (pins & BIT(DP_PIN_ASSIGN_C))
+		return BIT(DP_PIN_ASSIGN_C);
+	if (pins & BIT(DP_PIN_ASSIGN_E))
+		return BIT(DP_PIN_ASSIGN_E);
+	return pins & BIT(DP_PIN_ASSIGN_D) ? BIT(DP_PIN_ASSIGN_D) : -EOPNOTSUPP;
+}
+
+static int s2mm005_dp_try_link(struct i2c_client *client, bool keep_usb)
+{
+	const u8 clear = S2MM005_INT_CLEAR;
+	u8 config[] = { S2MM005_MODE_INTERFACE, S2MM005_DP_CONFIGURE, 0 };
+	u32 capability, status, seen = 0;
+	int pin, ret, stop;
+
+	ret = s2mm005_dp_check_safe(client);
+	if (ret)
+		return ret;
+	/* Discard stale IRQ flags before starting an explicit link trial. */
+	ret = s2mm005_command(client, &clear, sizeof(clear));
+	if (ret)
+		return ret;
+	ret = s2mm005_dp_command(client, S2MM005_ALT_START);
+	if (ret)
+		return ret;
+
+	ret = s2mm005_dp_wait_irq(client, S2MM005_IRQ_MODES, &seen);
+	if (ret)
+		goto stop;
+	ret = s2mm005_read_dp_vdm(client, S2MM005_RX_DP_MODE, CMD_DISCOVER_MODES,
+				  CMDT_RSP_ACK, &capability);
+	if (ret)
+		goto stop;
+	pin = s2mm005_dp_pick_pin(capability, keep_usb);
+	if (pin < 0) {
+		ret = pin;
+		goto stop;
+	}
+	ret = s2mm005_dp_command(client, S2MM005_ALT_ADVANCE);
+	if (ret)
+		goto stop;
+	ret = s2mm005_dp_wait_irq(client, S2MM005_IRQ_ENTER | S2MM005_IRQ_DP_STATUS, &seen);
+	if (ret)
+		goto stop;
+	ret = s2mm005_read_dp_vdm(client, S2MM005_RX_DP_ENTER, CMD_ENTER_MODE,
+				  CMDT_RSP_ACK, NULL);
+	if (ret)
+		goto stop;
+	ret = s2mm005_read_dp_vdm(client, S2MM005_RX_DP_STATUS, DP_CMD_STATUS_UPDATE,
+				  CMDT_RSP_ACK, &status);
+	if (ret)
+		goto stop;
+	if (!(DP_STATUS_CONNECTION(status) & DP_STATUS_CON_UFP_D) ||
+	    (status & (DP_STATUS_SWITCH_TO_USB | DP_STATUS_EXIT_DP_MODE))) {
+		ret = -ENOTCONN;
+		goto stop;
+	}
+	ret = s2mm005_dp_check_safe(client);
+	if (ret)
+		goto stop;
+	config[2] = pin;
+	ret = s2mm005_command(client, config, sizeof(config));
+	if (ret)
+		goto stop;
+	seen = 0;
+	ret = s2mm005_dp_wait_irq(client, S2MM005_IRQ_CONFIGURE, &seen);
+	if (ret)
+		goto stop;
+	ret = s2mm005_read_dp_vdm(client, S2MM005_RX_DP_CONFIGURE, DP_CMD_CONFIGURE,
+				  CMDT_RSP_ACK, NULL);
+	if (ret)
+		goto stop;
+	dev_info(&client->dev, "DP Configure ACK, pin %c, status 0x%08x\n",
+		 'A' + __ffs(pin), status);
+	if (!(status & DP_STATUS_HPD_STATE)) {
+		ret = s2mm005_dp_wait_irq(client, S2MM005_IRQ_ATTENTION, &seen);
+		if (ret)
+			goto stop;
+		ret = s2mm005_read_dp_vdm(client, S2MM005_RX_DP_ATTENTION,
+					  CMD_ATTENTION, CMDT_INIT, &status);
+		if (ret)
+			goto stop;
+		if (!(status & DP_STATUS_HPD_STATE)) {
+			ret = -ENOLINK;
+			goto stop;
+		}
+	}
+	dev_info(&client->dev, "DP sink asserted HPD, status 0x%08x\n", status);
+stop:
+	stop = s2mm005_dp_command(client, S2MM005_ALT_STOP);
+	if (stop)
+		dev_warn(&client->dev, "could not end DP link trial: %d\n", stop);
+	return ret ?: stop;
+}
+
+static ssize_t dp_link_trial_store(struct device *dev, struct device_attribute *attr,
+				   const char *buf, size_t count)
+{
+	bool keep_usb = sysfs_streq(buf, "usb");
+	int ret;
+
+	if (!keep_usb && !sysfs_streq(buf, "display"))
+		return -EINVAL;
+	mutex_lock(&s2mm005_dp_lock);
+	ret = s2mm005_dp_try_link(to_i2c_client(dev), keep_usb);
+	mutex_unlock(&s2mm005_dp_lock);
+	return ret ? ret : count;
+}
+static DEVICE_ATTR_WO(dp_link_trial);
+
 static struct attribute *s2mm005_status_attrs[] = {
 	&dev_attr_port_status.attr,
 	&dev_attr_dp_vdm_status.attr,
 	&dev_attr_dp_vdm_negotiation.attr,
+	&dev_attr_dp_link_trial.attr,
 	NULL,
 };
 ATTRIBUTE_GROUPS(s2mm005_status);
@@ -417,5 +628,5 @@ static struct i2c_driver s2mm005_status_driver = {
 };
 module_i2c_driver(s2mm005_status_driver);
 
-MODULE_DESCRIPTION("SM-G955N S2MM005 read-only Type-C status");
+MODULE_DESCRIPTION("SM-G955N S2MM005 Type-C status and DisplayPort link trial");
 MODULE_LICENSE("GPL");

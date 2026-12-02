@@ -1,5 +1,11 @@
 # Port change log
 
+## 2026-12-03 — DisplayPort dock negotiation
+
+- Add a bounded S2MM005 DisplayPort negotiation trial that can require
+  a USB-preserving pin assignment. The trial checks firmware events,
+  response headers and monitor HPD before leaving alternate mode.
+
 ## 2026-12-01 — DisplayPort firmware diagnostics
 
 - Expose cached DisplayPort Status and Attention VDMs through the

@@ -67,8 +67,17 @@ The negotiation snapshot reports the Discover Modes capability and the
 Enter Mode and Configure acknowledgements. The validity flags identify
 messages with the expected VDM header and object count. The
 mailboxes can retain replies from earlier attachments. Compare successive
-reads during a known plug/unplug sequence. The attribute performs no
-firmware commands and does not drive the live HPD state.
+reads during a known plug/unplug sequence. The snapshot attributes only
+read firmware state.
+
+The root-only `dp_link_trial` attribute exercises live negotiation on
+an attached, dry downstream-facing connection. Write `usb` to require
+two-lane pin assignment D, which leaves lanes available for SuperSpeed
+USB. Write `display` to try four-lane C or E, with D as a fallback when
+neither is advertised. The driver verifies fresh firmware events and
+DisplayPort ACKs, checks for HPD, and stops alternate mode at the end of
+the bounded trial. A Configure ACK only qualifies the USB-C handshake.
+An external display also requires AUX, main-link training, and scanout.
 
 On SM-G955N, the Samsung tree ties the S2MM005 DisplayPort notification
 to the controller at `0x11090000` and its PHY isolation control at PMU
